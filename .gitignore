@@ -212,3 +212,5 @@ scripts/tests/checkpoints/
 # results
 scripts/results/*
 
+# reports
+/reports/*
