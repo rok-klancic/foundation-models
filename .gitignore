@@ -161,56 +161,34 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-#other files
-notebooks/aquifer_stations.csv
-notebooks/lightning_logs/
-notebooks/m3/
-notebooks/weather.csv
+# --- project specific ---
+# data: keep the folder skeleton (.holder), nothing else
+/data/*/*
+!/data/*/.holder
+
+# model checkpoints / HF cache
+/models/*
+!/models/.holder
+
+# experiment runs: keep small summaries, drop heavy artifacts
+/results/**/predictions.parquet
+/results/**/checkpoints/
+lightning_logs/
+checkpoints/
+
+# virtual environments, local files
+.venv/
 *.db
-data/interim/slovenia_map.html
-data/interim/watercourse_by_stations.joblib
-notebooks/aquifer_by_stations.joblib
-notebooks/chronos_large_results.joblib
-notebooks/chronos_tiny_results.joblib
-notebooks/columns.txt
-notebooks/NIXTLA_API_KEY.txt
-reports/timegpt-1/timegpt-surface-water-r2.txt
-reports/timegpt-1/timegpt-surface-water-r2-stations
-reports/timegpt-1/timegpt-surface-water-std-dev.txt
-reports/n-beats/
-reports/n-hits/
-reports/patchtst/
-data/interim/ground-water-and-weather.joblib
-reports/chronos-tiny
-reports/chronos-small
-reports/chronos-large
-notebooks/checkpoints
-reports/timegpt-1
-data/interim/slovenia_map_surface_water.html
-data/interim/surface-water-and-weather.joblib
-data/interim/
-reports/figures
-reports/gradient-boosting
-reports/linear-regression
-reports/randomforest
 .gitattributes
-/foundation_models/
-times_venv/
-data/external/
-notebooks/aquifer_with_time_moe_forecasts.joblib
-deep_learning_venv/
-scripts/tests/checkpoints/
-/time_moe_venv/
-/neural_networks_py3.10_venv/
-/.python-version
-/data/processed/
+NIXTLA_API_KEY.txt
 
-
-# Venvs
-/neural_networks_venv/
-
-# results
-scripts/results/*
-
-# reports
+# reports: track figures/ and tables/ only; legacy local outputs from the old layout stay ignored
 /reports/*
+!/reports/figures
+!/reports/tables
+/reports/figures/predictions_horizon*.pdf
+/reports/figures/r2_scores_graph.*
+/reports/figures/results_table.xlsx
+
+# serialized objects (datasets live in data/processed as parquet)
+*.joblib

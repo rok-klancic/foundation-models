@@ -1,0 +1,16 @@
+# Surface water: river/watercourse stations, target = water level.
+name: surface_water
+target: level               # raw column in the SQLite table, stored as `y` in the parquet
+stations: all
+
+build:
+  table_stations: watercourse_stations
+  table_measurements: watercourse_measurements
+  drop_measurement_columns: [flow]
+  window: {start: "2010-01-01", end: "2017-12-31"}
+  min_years_covered: 8
+  min_rows: 0
+  max_missing_target: 100
+  max_missing_weather: 100
+  interpolation: linear
+  clean_station_names: true   # strip Roman numerals etc. before geocoding

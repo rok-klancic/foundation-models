@@ -1,0 +1,26 @@
+# Shared experiment protocol. Everything here can be overridden per data/model config
+# or from the command line:  fm-run --data groundwater --model ridge --set split.test_len=180
+seed: 42
+
+# Forecast horizons are 1..horizon_max days ahead
+horizon_max: 5
+
+# Per-station chronological split. The last `test_len` days are the test set, the
+# `val_len` days before them are the validation set, the rest is training data.
+# Every test day is a forecast origin (rolling-origin evaluation); `origin_stride`
+# thins the origins out (1 = every day) if a model is too slow.
+split:
+  val_len: 365
+  test_len: 365
+  origin_stride: 1
+
+metrics: [r2, mae, rmse]
+
+# Hyper-parameter tuning (optuna, maximises mean validation R2 over horizons).
+# The search space lives in the model config under `search_space`.
+tuning:
+  enabled: false
+  n_trials: 30
+
+# Where run folders are written: results/<dataset>/<model>/<timestamp>_<tag>/
+tag: ""
