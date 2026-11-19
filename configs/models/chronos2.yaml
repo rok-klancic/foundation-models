@@ -1,0 +1,13 @@
+# Foundation model #2: Chronos-2 (zero-shot). Covariates:
+#   weather_obs      -> past-only covariates
+#   weather_forecast -> known-future covariates
+name: chronos2
+family: foundation
+covariates: []
+params:
+  checkpoint: amazon/chronos-2
+  context_length: 512
+  batch_size: 64
+  device: null               # null = cuda if available else cpu
+search_space:
+  context_length: {type: categorical, choices: [128, 256, 512, 1024]}

@@ -1,0 +1,25 @@
+# Deep learning #1: PatchTST (neuralforecast). One global model for all stations.
+# neuralforecast's PatchTST is univariate: it accepts NO covariates, so `covariates` must stay [].
+name: patchtst
+family: deep_learning
+covariates: []
+params:
+  input_size: 120            # look-back window in days
+  patch_len: 16
+  stride: 8
+  encoder_layers: 3
+  n_heads: 4
+  hidden_size: 64
+  linear_hidden_size: 128
+  dropout: 0.2
+  max_steps: 1000
+  learning_rate: 1.0e-3
+  batch_size: 32
+  loss: mae                  # mae | mse | huber
+  scaler_type: standard
+search_space:
+  input_size: {type: categorical, choices: [60, 120, 240]}
+  hidden_size: {type: categorical, choices: [32, 64, 128]}
+  encoder_layers: {type: int, low: 2, high: 4}
+  learning_rate: {type: float, low: 1.0e-4, high: 5.0e-3, log: true}
+  dropout: {type: float, low: 0.0, high: 0.4}

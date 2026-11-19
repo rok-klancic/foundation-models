@@ -49,3 +49,14 @@ def run_main(argv: list[str] | None = None) -> None:
     if args.tag:
         overrides.append(f"tag={args.tag}")
     run_experiment(args.data, args.model, overrides)
+
+
+def report_main(argv: list[str] | None = None) -> None:
+    """``fm-report [--metric r2]``: tables + figures from the latest run of every configuration."""
+    from foundation_models.reporting import build_report
+
+    parser = argparse.ArgumentParser(prog="fm-report", description="Aggregate results/ into reports/.")
+    parser.add_argument("--metric", default="r2", choices=["r2", "mae", "rmse"])
+    args = parser.parse_args(argv)
+    for path in build_report(args.metric):
+        print(f"wrote {path}")

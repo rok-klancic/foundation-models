@@ -1,0 +1,15 @@
+# Foundation model #1: TimesFM 3.0 (zero-shot). Native covariates:
+#   weather_obs      -> past-only covariates
+#   weather_forecast -> past-and-future covariates
+# NOTE: TimesFM 3.0 weights are under a non-commercial license (research use only).
+name: timesfm
+family: foundation
+covariates: []
+params:
+  checkpoint: google/timesfm-3.0-pytorch
+  context_length: 512
+  batch_size: 32
+  use_znorm: false
+  device: null               # null = cuda if available else cpu
+search_space:
+  context_length: {type: categorical, choices: [128, 256, 512, 1024]}
