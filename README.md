@@ -1,64 +1,112 @@
-# Foundation Models for Time Series
+# Foundation models for groundwater and surface-water forecasting
 
-## Overview
+Comparison of three model families on **groundwater** (aquifer water-table altitude) and
+**surface water** (river level) forecasting, 1–5 days ahead, with and without weather covariates:
 
-This repository contains research work on foundation models for time series analysis. The goal is to evaluate and compare various foundation models on different time series datasets.
+| Family | Models | Library |
+|---|---|---|
+| Classical ML | Ridge regression, XGBoost | scikit-learn, xgboost |
+| Deep learning | PatchTST, iTransformer | neuralforecast |
+| Time series foundation models (zero-shot) | TimesFM 3.0, Chronos-2 | `timesfm`, `chronos-forecasting` |
 
-## Table of Contents
+A persistence baseline (`naive`) is included as a reference.
 
-- [Overview](#overview)
-- [Project Structure](#project-structure)
-- [Data](#data)
-- [Models](#models)
-- [Notebooks](#notebooks)
-- [Source](#source)
+The repository follows the [cookiecutter-data-science](https://drivendata.github.io/cookiecutter-data-science/)
+layout. The earlier exploratory work (notebooks, per-model scripts, N-BEATS/N-HiTS/Time-MoE/MLP/random
+forest etc.) is preserved on the `v1` branch.
 
-## Project Structure
+## Quick start
 
-For the repository, we use the following [guidelines](https://drivendata.github.io/cookiecutter-data-science/).
+```bash
+uv sync --all-extras                       # one environment for all six models (Python 3.12)
+uv run fm-data build --dataset all         # raw SQLite/CSV -> data/processed/<dataset>.parquet
+uv run fm-run --data groundwater --model ridge --stations 85065 85064
+uv run fm-run --data surface_water --model chronos2 --set "model.covariates=[weather_obs,weather_forecast]"
+uv run fm-report                           # results/ -> reports/tables + reports/figures
+uv run pytest                              # fast tests;  pytest -m slow  also downloads FM weights
+```
 
+Raw inputs go in `data/external/`: `data.db` (SQLite) and `fcast_data/fcast_SLOVENIA_1reg_<year>.csv`.
+
+## Project layout
 
 ```
-├── README.md          <- The top-level README for developers using this project.
-├── data
-│   ├── external       <- Data from third party sources.
-│   ├── interim        <- Intermediate data that has been transformed.
-│   ├── processed      <- The final, canonical data sets for modeling.
-│
-├── models             <- Trained and serialized models, model predictions, or model summaries
-│
-├── notebooks          <- Jupyter notebooks.
-│
-├── references         <- Data dictionaries, manuals, and all other explanatory materials.
-│
-├── reports            <- Generated analysis as HTML, PDF, LaTeX, etc.
-│   └── figures        <- Generated graphics and figures to be used in reporting
-│
-└── src                <- Source code for use in this project.
-    ├── __init__.py    <- Makes src a Python module
-    │
-    ├── data           <- Scripts to download or generate data
-    │
-    ├── models         <- Scripts to train models and then use trained models to make
-    │   │                 predictions
-    │   ├── predict_model.py
-    │   └── train_model.py
-    │
-    └── visualization  <- Scripts to create exploratory and results oriented visualizations
+configs/
+  base.yaml            seed, horizon_max, split lengths, metrics, tuning
+  data/<dataset>.yaml  target, stations, data-build thresholds
+  models/<model>.yaml  covariates, model params, optuna search_space
+data/{external,interim,processed}   raw inputs / scratch / long-format parquet (not tracked)
+models/                downloaded model weights, HF cache (not tracked)
+notebooks/             exploration only (0.01-rk-data-statistics.ipynb, ...)
+references/            station -> weather-location mapping (cached geocoding)
+reports/{tables,figures}   output of `fm-report`
+results/<dataset>/<model>/<run>/   one folder per experiment run (see below)
+src/foundation_models/
+  paths.py config.py              repo-anchored paths, YAML loading + overrides
+  data/                           sources, stations, weather, forecasts, build, load
+  features.py                     run-time lag/rolling features (tabular models only)
+  splits.py evaluation.py         protocol and metrics, shared by every model
+  models/                         base interface, registry, tabular, neural, timesfm, chronos, naive
+  tuning.py runner.py results.py reporting.py cli.py
+  visualization/plots.py
+tests/
 ```
 
 ## Data
 
-The datasets used in this project are stored in the 'data' directory.
+`fm-data build` turns the raw tables into one **long-format parquet** per dataset
+(`data/processed/groundwater.parquet`, `surface_water.parquet`):
 
-## Models
+| column | meaning |
+|---|---|
+| `unique_id` | station id (string) |
+| `ds` | day (daily, 2010-01-01 … 2017-12-31) |
+| `y` | target: groundwater `altitude` / surface-water `level` |
+| 17 weather columns | observed daily weather at the nearest weather location (`weather_obs`) |
+| `fc_<var>_h<lead>` | weather forecast issued on day `ds` for day `ds + lead` (lead 0–5) (`weather_forecast`) |
 
-The trained models are stored in the 'models' directory
+The pipeline is the old notebook pipeline, ported and vectorised; its output matches the old
+`*-no-new-features.joblib` files (same 58 + 80 stations, identical target and weather values).
+Station→weather matching is cached in `references/station_weather_mapping_*.csv`; re-run with
+`fm-data build --regeocode` to geocode again (needs network access to Nominatim).
+No lag/rolling features are stored: tabular models build them at run time (`features.py`).
 
-## Notebooks
+## Experiment protocol
 
-Jupiter notebooks for data analysis, experimentation, plotting ...
+Per station the last `test_len` (365) days are the test window, the `val_len` (365) days before are the
+validation window, the rest is training data. Every day of a window is a **forecast origin**: the model
+forecasts days `t+1 … t+5` from information available at the end of day `t` (target and observed weather up
+to `t`, weather forecasts issued on `t`). Each horizon is therefore scored on exactly the same 365 target
+days. Metrics (R², MAE, RMSE) are computed on real levels for every (station, horizon) and averaged over
+stations. All values are in `configs/base.yaml` and can be overridden: `--set split.test_len=180`.
 
-## Source
+Every model implements `BaseForecaster.predict(history, origins) -> unique_id, cutoff, h, ds, y_hat`
+(`models/base.py`), so all six models go through identical splitting, scoring and result code.
+Tests check that forecasts do not change when everything after an origin is altered.
 
-'src' directory contains all of the source code
+### Covariates
+
+`model.covariates` in the model config (or `--set model.covariates=[...]`) selects groups:
+`[]` univariate, `weather_obs` (past-only), `weather_forecast` (known future).
+
+| Model | weather_obs | weather_forecast |
+|---|---|---|
+| Ridge, XGBoost | lag/rolling features | raw forecast columns |
+| PatchTST | not supported by neuralforecast | not supported |
+| iTransformer | not supported | future covariates (a numeric subset, `forecast_variables`) |
+| TimesFM 3 | past-only covariates | past-and-future covariates |
+| Chronos-2 | past covariates | known-future covariates |
+
+Requesting an unsupported group raises an error instead of silently ignoring it.
+
+### Results
+
+`fm-run` writes `results/<dataset>/<model>/<timestamp>[_tag]/`: `config.yaml` (merged config used),
+`params.json` (model parameters, timings), `metrics.csv` (per station × horizon), `summary.csv`,
+`predictions.parquet` (git-ignored). `fm-report` aggregates the latest run of each configuration.
+Use `--tune` for an optuna search on the validation window (search space in the model config).
+
+## Notes
+
+- TimesFM 3.0 pretrained weights are released under a **non-commercial** license.
+- Foundation models run on CPU if no GPU is available; use `--set split.origin_stride=7` to thin out origins.
