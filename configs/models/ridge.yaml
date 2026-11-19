@@ -1,0 +1,16 @@
+# Classical ML #1: Ridge regression, direct multi-horizon (one model per horizon).
+name: ridge
+family: classical
+covariates: []                 # [] = univariate; or [weather_obs] / [weather_obs, weather_forecast]
+scope: per_station             # per_station | global (pool all stations)
+target_transform: diff         # diff: predict y_{t+h} - y_t, then add y_t back | level
+features:                      # run-time feature engineering (see foundation_models/features.py)
+  target_diffs: [1, 2, 3, 5, 7, 10]
+  weather_lags: [1, 2, 3, 5, 7]
+  weather_windows: [3, 7, 14]
+  calendar: true
+params:
+  alpha: 1.0
+  select_k: null               # SelectKBest(f_regression) on the training window, null = all features
+search_space:
+  alpha: {type: float, low: 1.0e-4, high: 1.0e+3, log: true}

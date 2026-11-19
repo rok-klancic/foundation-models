@@ -1,0 +1,116 @@
+"""Classical ML: Ridge regression and XGBoost with a direct multi-horizon strategy.
+
+One regressor per forecast horizon ``h`` predicts ``y_{t+h}`` (or the change ``y_{t+h} - y_t``,
+``target_transform: diff``, the default) from features built at the forecast origin ``t``.
+``scope: per_station`` trains separate models per station (as in the original study),
+``scope: global`` pools all stations.
+"""
+
+from __future__ import annotations
+
+from abc import abstractmethod
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from sklearn.base import RegressorMixin
+from sklearn.feature_selection import SelectKBest, f_regression
+from sklearn.linear_model import Ridge
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+from foundation_models.features import build_features, horizon_targets
+from foundation_models.models.base import BaseForecaster
+
+
+class TabularForecaster(BaseForecaster):
+    """Shared direct-strategy machinery; subclasses only define the estimator."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.scope: str = self.cfg.get("scope", "per_station")
+        self.transform: str = self.cfg.get("target_transform", "diff")
+        self.feature_spec: dict[str, Any] = self.cfg.get("features", {})
+        self.select_k: int | None = self.params.get("select_k")
+        self._models: dict[str, list[Pipeline]] = {}
+
+    @abstractmethod
+    def make_regressor(self) -> RegressorMixin: ...
+
+    def _pipeline(self) -> Pipeline:
+        steps: list[tuple[str, Any]] = [("scale", StandardScaler())]
+        if self.select_k:
+            steps.append(("select", SelectKBest(f_regression, k=self.select_k)))
+        steps.append(("model", self.make_regressor()))
+        return Pipeline(steps)
+
+    def _groups(self, df: pd.DataFrame) -> dict[str, np.ndarray]:
+        """Row masks of the training groups: one per station, or a single pooled group."""
+        if self.scope == "global":
+            return {"__global__": np.ones(len(df), dtype=bool)}
+        return {uid: (df["unique_id"] == uid).to_numpy() for uid in df["unique_id"].unique()}
+
+    def fit(self, data: pd.DataFrame) -> TabularForecaster:
+        data = data.sort_values(["unique_id", "ds"]).reset_index(drop=True)
+        X = build_features(data, self.covariates, self.feature_spec)
+        targets = horizon_targets(data, self.horizon_max, self.transform)
+        self._models = {}
+        for key, mask in self._groups(data).items():
+            models = []
+            for h in range(1, self.horizon_max + 1):
+                y = targets[f"target_h{h}"].to_numpy()
+                ok = mask & ~np.isnan(y)  # the last h rows of each station have no target yet
+                pipe = self._pipeline()
+                if self.select_k and self.select_k > X.shape[1]:
+                    pipe.set_params(select__k="all")
+                pipe.fit(X[ok], y[ok])
+                models.append(pipe)
+            self._models[key] = models
+        return self
+
+    def predict(self, history: pd.DataFrame, origins: pd.DataFrame) -> pd.DataFrame:
+        history = history.sort_values(["unique_id", "ds"]).reset_index(drop=True)
+        X = build_features(history, self.covariates, self.feature_spec)
+        keys = pd.MultiIndex.from_frame(history[["unique_id", "ds"]])
+        pos = keys.get_indexer(pd.MultiIndex.from_arrays([origins["unique_id"], origins["cutoff"]]))
+        if (pos < 0).any():
+            raise ValueError("Some forecast origins are not present in the history frame.")
+        X_orig = X.iloc[pos]
+        y_now = history["y"].to_numpy()[pos]
+
+        out = np.empty((len(origins), self.horizon_max))
+        for uid in origins["unique_id"].unique():
+            rows = (origins["unique_id"] == uid).to_numpy()
+            models = self._models["__global__" if self.scope == "global" else uid]
+            for h, pipe in enumerate(models):
+                pred = pipe.predict(X_orig[rows])
+                out[rows, h] = y_now[rows] + pred if self.transform == "diff" else pred
+        return self.forecast_frame(origins, out)
+
+
+class RidgeForecaster(TabularForecaster):
+    name = "ridge"
+
+    def make_regressor(self) -> RegressorMixin:
+        return Ridge(alpha=float(self.params.get("alpha", 1.0)))
+
+
+class XGBoostForecaster(TabularForecaster):
+    name = "xgboost"
+
+    def make_regressor(self) -> RegressorMixin:
+        from xgboost import XGBRegressor
+
+        p = self.params
+        return XGBRegressor(
+            n_estimators=int(p.get("n_estimators", 300)),
+            max_depth=int(p.get("max_depth", 4)),
+            learning_rate=float(p.get("learning_rate", 0.05)),
+            subsample=float(p.get("subsample", 0.8)),
+            colsample_bytree=float(p.get("colsample_bytree", 0.8)),
+            min_child_weight=float(p.get("min_child_weight", 1.0)),
+            reg_lambda=float(p.get("reg_lambda", 1.0)),
+            tree_method="hist",
+            n_jobs=int(p.get("n_jobs", -1)),
+            random_state=self.seed,
+        )

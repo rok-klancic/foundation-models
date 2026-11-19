@@ -1,0 +1,51 @@
+import numpy as np
+import pytest
+
+from foundation_models.evaluation import PREDICTION_COLUMNS, attach_truth, score
+from foundation_models.models.tabular import RidgeForecaster, XGBoostForecaster
+from foundation_models.splits import build_protocol, restrict_to_windows
+
+CASES = [
+    (RidgeForecaster, {"params": {"alpha": 1.0}}),
+    (XGBoostForecaster, {"params": {"n_estimators": 20, "max_depth": 2}}),
+]
+
+
+@pytest.mark.parametrize("cls,model_cfg", CASES)
+@pytest.mark.parametrize("groups", [[], ["weather_obs"], ["weather_obs", "weather_forecast"]])
+def test_fit_predict_contract(cls, model_cfg, groups, frame, cfg, covariates):
+    p = build_protocol(frame, cfg)
+    model = cls(model_cfg, 5, {g: covariates[g] for g in groups}, 0).fit(p.train_val)
+    preds = model.predict(frame, p.test_origins)
+    assert list(preds.columns) == PREDICTION_COLUMNS
+    assert len(preds) == len(p.test_origins) * 5
+    assert np.isfinite(preds["y_hat"]).all()
+    # a random walk is hard to beat, but a sane model must not be wildly off
+    scored = attach_truth(restrict_to_windows(preds, p.test_windows), frame)
+    assert score(scored, ["r2"])["r2"].mean() > 0.5
+
+
+@pytest.mark.parametrize("cls,model_cfg", CASES)
+def test_no_future_leakage(cls, model_cfg, frame, cfg, covariates):
+    """Forecasts for an origin must not change if everything after the origin is scrambled."""
+    p = build_protocol(frame, cfg)
+    model = cls(model_cfg, 5, covariates, 0).fit(p.train_val)
+    origin = p.test_origins.iloc[[10]]
+    before = model.predict(frame, origin)
+
+    cutoff = origin["cutoff"].iloc[0]
+    tampered = frame.copy()
+    future = (tampered["unique_id"] == origin["unique_id"].iloc[0]) & (tampered["ds"] > cutoff)
+    num_cols = [c for c in tampered.columns if c not in ("unique_id", "ds")]
+    tampered.loc[future, num_cols] = 12345.0
+    after = model.predict(tampered, origin)
+    assert np.allclose(before["y_hat"], after["y_hat"])
+
+
+def test_global_scope_and_feature_selection(frame, cfg, covariates):
+    p = build_protocol(frame, cfg)
+    model_cfg = {"scope": "global", "params": {"alpha": 1.0, "select_k": 10}}
+    model = RidgeForecaster(model_cfg, 5, covariates, 0).fit(p.train_val)
+    preds = model.predict(frame, p.test_origins)
+    assert set(model._models) == {"__global__"}
+    assert np.isfinite(preds["y_hat"]).all()
