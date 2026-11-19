@@ -1,0 +1,5 @@
+# Persistence baseline (reference only, not one of the six study models).
+name: naive
+family: baseline
+covariates: []
+params: {}
