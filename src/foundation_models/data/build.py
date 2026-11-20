@@ -47,7 +47,9 @@ def build_dataset(dataset: str, regeocode: bool = False) -> Path:
     df = series.merge(weather, on=["location_id", "ds"], how="left").drop(columns="location_id")
 
     print(f"[{dataset}] building weather-forecast features")
-    raw_fc = sources.read_forecast_csvs(pd.Timestamp(start).year, pd.Timestamp(end).year)
+    # The yearly CSVs are keyed by *valid* date, so forecasts issued in the last days of the window
+    # for the following days live in the next year's file.
+    raw_fc = sources.read_forecast_csvs(pd.Timestamp(start).year, pd.Timestamp(end).year + 1)
     df = df.merge(build_forecast_frame(raw_fc, build), on="ds", how="left")
 
     df["unique_id"] = df["unique_id"].astype(int).astype(str)
