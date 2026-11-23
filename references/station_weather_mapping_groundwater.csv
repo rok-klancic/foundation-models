@@ -1,11 +1,11 @@
 station_id,name,group_name,geocode_query,lat,lng,coord_source,anchor_km,location_id,location_name,distance_km
-1005,Skakovci (3471),Prekmursko polje,Skakovci,46.7055746,16.0464399,geocoded,4.45571763325465,639,Zgornja Velka,21.828980514362463
-1010,Murski Petrovci (3552),Prekmursko polje,Murski Petrovci,46.6655408,16.0492991,geocoded,0.0,639,Zgornja Velka,21.983317411530297
-1015,Rankovci (3370),Prekmursko polje,Rankovci,46.6679738,16.0834061,geocoded,2.6241016788613525,639,Zgornja Velka,24.56490382442257
-1022,Nemčavci (2762),Prekmursko polje,Nemčavci,46.6771147,16.1762525,geocoded,9.79944597153049,640,Pichla,30.449749068491343
-1055,Brezovica (0970),Prekmursko polje,Brezovica,46.5937043,16.3355126,geocoded,23.327613942092395,639,Zgornja Velka,44.92780193753818
-1065,Melinci (2000),Prekmursko polje,Melinci,46.5811147,16.2216964,geocoded,16.199317605893867,639,Zgornja Velka,36.88260469141479
-1085,Kapca (0473),Prekmursko polje,Kapca,46.5650779,16.3770012,geocoded,27.474169948507406,639,Zgornja Velka,48.79677856769763
+1005,Skakovci (3471),Prekmursko polje,Skakovci,46.7104299,16.0501035,geocoded,10.86394572454242,639,Zgornja Velka,22.175666819896453
+1010,Murski Petrovci (3552),Prekmursko polje,Murski Petrovci,46.6642498,16.0651205,geocoded,8.506165670312765,639,Zgornja Velka,23.202064009533487
+1015,Rankovci (3370),Prekmursko polje,Rankovci,46.6731615,16.091082,geocoded,6.572406006376152,639,Zgornja Velka,25.119620187639065
+1022,Nemčavci (2762),Prekmursko polje,Nemčavci,46.6724045,16.1791876,geocoded,0.7953714268595063,640,Pichla,31.003445898513267
+1055,Brezovica (0970),Prekmursko polje,Brezovica,46.596448,16.332729,override,,639,Zgornja Velka,44.652556794653876
+1065,Melinci (2000),Prekmursko polje,Melinci,46.5811147,16.2216964,geocoded,10.009692621308197,639,Zgornja Velka,36.88260469141479
+1085,Kapca (0473),Prekmursko polje,Kapca,46.557269,16.381005,override,,639,Zgornja Velka,49.33330603310576
 5011,Bunčani (0611),Mursko polje,Bunčani,46.589288,16.14573,override,,639,Zgornja Velka,31.076955803003266
 10005,Zgornje Konjišče (S-0176),Apaško polje,Zgornje Konjišče,46.720401,15.835565,override,,639,Zgornja Velka,6.971484020702957
 10055,Segovci (0141),Apaško polje,Segovci,46.699889,15.925569,override,,639,Zgornja Velka,12.582868883297817

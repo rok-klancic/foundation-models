@@ -1,4 +1,6 @@
 dataset,station_id,lat,lng,note
+groundwater,1055,46.596448,16.332729,"D96/TM (EPSG:3794) E=602112 N=162732, supplied by user, converted to WGS84"
+groundwater,1085,46.557269,16.381005,"D96/TM (EPSG:3794) E=605887 N=158441, supplied by user, converted to WGS84"
 groundwater,5011,46.589288,16.14573,"D96/TM (EPSG:3794) E=587796 N=161711, supplied by user, converted to WGS84"
 groundwater,10005,46.720401,15.835565,"D96/TM (EPSG:3794) E=563874 N=175986, supplied by user, converted to WGS84"
 groundwater,10055,46.699889,15.925569,"D96/TM (EPSG:3794) E=570781 N=173783, supplied by user, converted to WGS84"
