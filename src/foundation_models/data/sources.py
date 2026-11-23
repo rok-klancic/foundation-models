@@ -18,10 +18,29 @@ def _connect(path: Path = SQLITE_PATH) -> sqlite3.Connection:
     return sqlite3.connect(path)
 
 
+# station table -> (parent table, foreign-key column): aquifer / watercourse the station belongs to
+_STATION_PARENTS = {
+    "aquifer_stations": ("aquifers", "aquifer_id"),
+    "watercourse_stations": ("watercourses", "watercourse_id"),
+}
+
+
 def read_stations(table: str, path: Path = SQLITE_PATH) -> pd.DataFrame:
-    """Station metadata: columns ``id`` and ``name`` (plus whatever else the table has)."""
+    """Station metadata with the coordinates the DB itself holds.
+
+    Columns: ``id, name, group_name`` (aquifer / watercourse name), ``db_lat, db_lng, db_location_name``
+    (NaN where the station has no location: ``location_id`` 0 or missing in ``locations``).
+    """
+    parent, fk = _STATION_PARENTS[table]
+    query = (
+        "SELECT s.id AS id, s.name AS name, g.name AS group_name, "
+        "l.lat AS db_lat, l.lng AS db_lng, l.name AS db_location_name "
+        f"FROM {table} s "
+        f"LEFT JOIN {parent} g ON g.id = s.{fk} "
+        "LEFT JOIN locations l ON l.id = s.location_id AND s.location_id != 0"
+    )
     with _connect(path) as conn:
-        return pd.read_sql_query(f"SELECT * FROM {table}", conn)
+        return pd.read_sql_query(query, conn)
 
 
 def read_measurements(

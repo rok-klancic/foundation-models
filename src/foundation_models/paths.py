@@ -26,6 +26,10 @@ def processed_path(dataset: str) -> Path:
     return PROCESSED_DIR / f"{dataset}.parquet"
 
 
+#: manual station coordinates (dataset, station_id, lat, lng, note); highest priority, see data/stations.py
+COORD_OVERRIDES_PATH = REFERENCES_DIR / "station_coordinates_overrides.csv"
+
+
 def station_mapping_path(dataset: str) -> Path:
     """Cached station -> weather-location mapping (written once by `fm-data build --regeocode`)."""
     return REFERENCES_DIR / f"station_weather_mapping_{dataset}.csv"

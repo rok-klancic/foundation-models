@@ -10,6 +10,9 @@ build:
   window: {start: "2010-01-01", end: "2017-12-31"}   # inclusive, daily
   min_years_covered: 8        # station must have data in every year of the window
   min_rows: 2850              # ... and at least this many raw rows
+  # An exact 0.0 altitude is a missing-value placeholder in this DB (e.g. station 25013 jumps
+  # 244 m -> 0.00 -> 244 m in abrupt blocks), so it is turned into NaN before the filters below.
+  zero_is_missing: true
   max_missing_target: 100     # after daily reindexing
   max_missing_weather: 100    # weather locations with more NaNs in any column are dropped
   interpolation: linear

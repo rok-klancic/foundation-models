@@ -10,11 +10,12 @@ from foundation_models.config import load_data_config
 from foundation_models.data import sources
 from foundation_models.data.forecasts import build_forecast_frame
 from foundation_models.data.stations import (
+    build_mapping,
     clean_target_series,
-    geocode_stations,
     load_mapping,
-    nearest_location,
+    nominatim_geocoder,
     save_mapping,
+    validate_mapping,
 )
 from foundation_models.data.weather import WEATHER_FEATURES, clean_weather
 from foundation_models.paths import PROCESSED_DIR, processed_path
@@ -71,15 +72,14 @@ def _station_mapping(
     if regeocode:
         stations = sources.read_stations(build["table_stations"])
         stations = stations[stations["id"].isin(station_ids)]
-        mapping = geocode_stations(stations, dataset)
-        if mapping[["lat", "lng"]].isna().any().any():
-            bad = mapping[mapping[["lat", "lng"]].isna().any(axis=1)]["station_id"].tolist()
-            raise RuntimeError(f"Geocoding failed for stations {bad}; fix names and retry.")
-        mapping["location_id"] = mapping["station_id"].map(nearest_location(mapping, locations))
+        mapping = build_mapping(stations, dataset, locations, nominatim_geocoder())
+        counts = mapping["coord_source"].value_counts().to_dict()
+        print(f"[{dataset}] station coordinates by source: {counts}")
         save_mapping(dataset, mapping)
         return mapping
 
     mapping = load_mapping(dataset)
+    validate_mapping(mapping)
     missing = set(station_ids) - set(mapping["station_id"])
     if missing:
         raise ValueError(f"Stations {sorted(missing)} missing from the cached mapping; use --regeocode.")

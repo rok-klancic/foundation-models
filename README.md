@@ -65,10 +65,23 @@ tests/
 | 17 weather columns | observed daily weather at the nearest weather location (`weather_obs`) |
 | `fc_<var>_h<lead>` | weather forecast issued on day `ds` for day `ds + lead` (lead 0–5) (`weather_forecast`) |
 
-The pipeline is the old notebook pipeline, ported and vectorised; its output matches the old
-`*-no-new-features.joblib` files (same 58 + 80 stations, identical target and weather values).
-Station→weather matching is cached in `references/station_weather_mapping_*.csv`; re-run with
-`fm-data build --regeocode` to geocode again (needs network access to Nominatim).
+The pipeline is the old notebook pipeline, ported and vectorised, with two deliberate corrections:
+
+- **Station coordinates.** Each station gets coordinates from, in priority order: a manual entry in
+  `references/station_coordinates_overrides.csv`, the DB's own `locations` row (all surface-water
+  stations, 7 groundwater stations), or Nominatim restricted to Slovenia. A geocoded station is placed
+  at the candidate nearest its aquifer (geocoded by name, or the median of the aquifer's stations).
+  Coordinates must fall inside Slovenia or the build fails; geocoded stations > 20 km from their
+  aquifer, and those with no anchor at all, are listed for review. The nearest weather location and
+  its distance are cached in `references/station_weather_mapping_*.csv` (column `coord_source` says
+  where each coordinate came from); `fm-data build --regeocode` recomputes it (needs network access).
+- **Groundwater zeros.** An exact `0.0` altitude is a missing-value placeholder (`zero_is_missing` in
+  `configs/data/groundwater.yaml`). Station 25013 (132 such days) therefore exceeds
+  `max_missing_target` and is dropped: **57 groundwater + 80 surface-water stations**. Surface-water
+  zeros are kept (dry channels are real).
+
+Target and forecast values are identical to the old pipeline for every remaining station; the observed
+weather differs for stations whose weather location changed with the corrected coordinates.
 No lag/rolling features are stored: tabular models build them at run time (`features.py`).
 
 ## Experiment protocol
