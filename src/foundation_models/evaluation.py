@@ -13,13 +13,20 @@ PREDICTION_COLUMNS = ["unique_id", "cutoff", "h", "ds", "y_hat"]
 
 
 def attach_truth(preds: pd.DataFrame, df: pd.DataFrame) -> pd.DataFrame:
-    """Add the observed target ``y`` for each prediction's target date."""
+    """Add the observed target ``y`` for each prediction's target date.
+
+    If ``df`` has a ``y_observed`` column, target days that were gap-filled (not measured) are dropped,
+    so only real measurements are scored. The mask depends on the target date only, so every horizon
+    of a station is still scored on the same days.
+    """
     missing = [c for c in PREDICTION_COLUMNS if c not in preds.columns]
     if missing:
         raise ValueError(f"Prediction frame is missing columns {missing}")
-    truth = df[["unique_id", "ds", "y"]]
-    out = preds.merge(truth, on=["unique_id", "ds"], how="inner")
-    return out
+    columns = ["unique_id", "ds", "y"] + (["y_observed"] if "y_observed" in df.columns else [])
+    out = preds.merge(df[columns], on=["unique_id", "ds"], how="inner")
+    if "y_observed" in out.columns:
+        out = out[out["y_observed"].astype(bool)].drop(columns="y_observed")
+    return out.reset_index(drop=True)
 
 
 def r2(y: np.ndarray, y_hat: np.ndarray) -> float:

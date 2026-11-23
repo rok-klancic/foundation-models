@@ -34,6 +34,22 @@ def test_every_horizon_scored_on_same_test_days(frame, cfg):
     assert (counts == cfg["split"]["test_len"]).all()
 
 
+def test_unobserved_target_days_are_not_scored(frame, cfg):
+    p = build_protocol(frame, cfg)
+    preds = NaiveForecaster({}, 5, {}).predict(frame, p.test_origins)
+    frame = frame.assign(y_observed=True)
+    window = p.test_windows["a"]
+    gap = pd.date_range(window.start + pd.Timedelta(days=10), periods=4)
+    frame.loc[(frame.unique_id == "a") & frame.ds.isin(gap), "y_observed"] = False
+
+    scored = attach_truth(restrict_to_windows(preds, p.test_windows), frame)
+    assert "y_observed" not in scored.columns
+    assert not scored[scored.unique_id == "a"]["ds"].isin(gap).any()
+    counts = scored.groupby(["unique_id", "h"]).size()
+    assert (counts.loc["a"] == cfg["split"]["test_len"] - 4).all()  # same days for every horizon
+    assert (counts.loc["b"] == cfg["split"]["test_len"]).all()
+
+
 def test_forecast_frame_contract(frame, cfg):
     p = build_protocol(frame, cfg)
     preds = NaiveForecaster({}, 5, {}).predict(frame, p.test_origins)

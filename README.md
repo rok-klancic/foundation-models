@@ -65,7 +65,7 @@ tests/
 | 17 weather columns | observed daily weather at the nearest weather location (`weather_obs`) |
 | `fc_<var>_h<lead>` | weather forecast issued on day `ds` for day `ds + lead` (lead 0–5) (`weather_forecast`) |
 
-The pipeline is the old notebook pipeline, ported and vectorised, with two deliberate corrections:
+The pipeline is the old notebook pipeline, ported and vectorised, with three deliberate corrections:
 
 - **Station coordinates.** Each station gets coordinates from, in priority order: a manual entry in
   `references/station_coordinates_overrides.csv`, the DB's own `locations` row (all surface-water
@@ -79,9 +79,16 @@ The pipeline is the old notebook pipeline, ported and vectorised, with two delib
   `configs/data/groundwater.yaml`). Station 25013 (132 such days) therefore exceeds
   `max_missing_target` and is dropped: **57 groundwater + 80 surface-water stations**. Surface-water
   zeros are kept (dry channels are real).
+- **Causal gap filling.** The old pipeline interpolated gaps linearly, which lets a filled day encode
+  values from *after* the gap. Now every gap is filled using the past only: target and observed weather
+  carry the last value forward (`fill_gaps`); a missing forecast `fc_<var>_h<k>` of issue day `t` is
+  replaced by the lead-`k+1` forecast issued on `t-1`, i.e. the latest forecast for the same valid day.
+  Only a gap at the very start of the window (no past) is back-filled. The target gets a boolean column
+  `y_observed` that is `False` on filled days (358 groundwater / 577 surface-water station-days); those
+  days are not scored (see below), but are kept in the training data.
 
-Target and forecast values are identical to the old pipeline for every remaining station; the observed
-weather differs for stations whose weather location changed with the corrected coordinates.
+Target, weather and forecast values therefore differ from the old pipeline wherever a gap was filled
+(and the observed weather also for stations whose weather location changed with the corrected coordinates).
 No lag/rolling features are stored: tabular models build them at run time (`features.py`).
 
 ## Experiment protocol
@@ -90,7 +97,9 @@ Per station the last `test_len` (365) days are the test window, the `val_len` (3
 validation window, the rest is training data. Every day of a window is a **forecast origin**: the model
 forecasts days `t+1 … t+5` from information available at the end of day `t` (target and observed weather up
 to `t`, weather forecasts issued on `t`). Each horizon is therefore scored on exactly the same 365 target
-days. Metrics (R², MAE, RMSE) are computed on real levels for every (station, horizon) and averaged over
+days. Target days that were gap-filled (`y_observed == False`) are not scored, for every model and for
+the validation score used in tuning; the mask depends on the target day only, so all horizons of a station
+still use the same days (the run's `params.json` records `n_scored` / `n_unobserved_dropped`). Metrics (R², MAE, RMSE) are computed on real levels for every (station, horizon) and averaged over
 stations. All values are in `configs/base.yaml` and can be overridden: `--set split.test_len=180`.
 
 Every model implements `BaseForecaster.predict(history, origins) -> unique_id, cutoff, h, ds, y_hat`

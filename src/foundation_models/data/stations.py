@@ -33,16 +33,23 @@ def reindex_daily(
 
 
 def fill_gaps(df: pd.DataFrame, id_col: str, value_cols: list[str]) -> pd.DataFrame:
-    """Linear interpolation inside gaps, then forward/backward fill at the edges (per group)."""
+    """Causal gap filling (per group): carry the last observed value forward.
+
+    Only past values are used, so a filled day never encodes what happens after the gap. A gap at the
+    very start of the series has no past value and is back-filled instead; the series must be sorted
+    by date within each group (``reindex_daily`` guarantees this).
+    """
     df = df.copy()
     grouped = df.groupby(id_col)
     for col in value_cols:
-        df[col] = grouped[col].transform(lambda s: s.interpolate(method="linear").ffill().bfill())
+        df[col] = grouped[col].transform(lambda s: s.ffill().bfill())
     return df
 
 
 def clean_target_series(meas: pd.DataFrame, target: str, build_cfg: dict[str, Any]) -> pd.DataFrame:
-    """Raw measurements -> complete daily series ``[unique_id(int), ds, y]`` for kept stations.
+    """Raw measurements -> complete daily series ``[unique_id(int), ds, y, y_observed]`` for kept stations.
+
+    Gaps are filled causally (``fill_gaps``); ``y_observed`` is False on the filled days.
 
     Station filters (same as the original notebooks, thresholds from the data config):
     1. data in every year of the window, 2. at least ``min_rows`` raw rows,
@@ -76,7 +83,11 @@ def clean_target_series(meas: pd.DataFrame, target: str, build_cfg: dict[str, An
     keep = missing[missing <= build_cfg["max_missing_target"]].index
     daily = daily[daily["station_id"].isin(keep)]
 
+    # Remember which days were really measured: filled days are not scored in the evaluation.
+    observed = daily[target].notna()
     daily = fill_gaps(daily, "station_id", [target])
+    daily["y_observed"] = observed.to_numpy()
+    print(f"[stations] {target}: {int((~observed).sum())} of {len(daily)} station-days filled")
     return daily.rename(columns={"station_id": "unique_id", "date": "ds", target: "y"})
 
 

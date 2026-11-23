@@ -4,9 +4,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from foundation_models.data.forecasts import _fill_from_previous_issue
 from foundation_models.data.stations import (
     build_mapping,
     clean_target_series,
+    fill_gaps,
     pick_candidate,
     resolve_coordinates,
     validate_mapping,
@@ -42,6 +44,46 @@ def test_zeros_are_kept_when_flag_is_off():
     kept = clean_target_series(_measurements(), "altitude", {**BUILD, "zero_is_missing": False})
     assert sorted(kept["unique_id"].unique()) == [1, 2]
     assert (kept["y"] == 0).sum() == 20
+
+
+def test_fill_gaps_is_causal():
+    nan = np.nan
+    df = pd.DataFrame({"id": ["a"] * 6 + ["b"] * 3, "x": [nan, 1.0, nan, nan, 5.0, nan, 7.0, nan, 9.0]})
+    out = fill_gaps(df, "id", ["x"])
+    # the gap between 1 and 5 is carried forward (not interpolated); the leading NaN is back-filled
+    assert out["x"].tolist() == [1.0, 1.0, 1.0, 1.0, 5.0, 5.0, 7.0, 7.0, 9.0]
+
+
+def test_clean_target_series_flags_filled_days():
+    meas = _measurements()
+    meas = meas[~((meas.station_id == 1) & meas.date.between("2015-06-01", "2015-06-03"))]  # 3 missing days
+    out = clean_target_series(meas, "altitude", {**BUILD, "zero_is_missing": True})
+    st1 = out[out.unique_id == 1].set_index("ds")
+    assert (~st1["y_observed"]).sum() == 3
+    assert not st1.loc["2015-06-01":"2015-06-03", "y_observed"].any()
+    assert (st1.loc["2015-06-01":"2015-06-03", "y"] == st1.loc["2015-05-31", "y"]).all()  # last value carried
+    assert st1["y_observed"].sum() == len(st1) - 3
+
+
+def test_forecast_fill_uses_same_valid_day_from_previous_issue():
+    idx = pd.date_range("2020-01-01", periods=4, freq="D")
+    wide = pd.DataFrame(
+        {f"fc_tx_h{k}": [10.0 * (d + 1) + k for d in range(4)] for k in range(3)}, index=idx
+    )
+    wide.iloc[2] = np.nan  # day 3 has no forecast at all
+    out = _fill_from_previous_issue(wide)
+    # lead k issued on day 3 = lead k+1 issued on day 2 (same valid day); the longest lead repeats itself
+    assert out.iloc[2].tolist() == [wide.iloc[1]["fc_tx_h1"], wide.iloc[1]["fc_tx_h2"], wide.iloc[1]["fc_tx_h2"]]
+    assert not out.isna().any().any()
+    # nothing before the gap changed, and a later day is untouched
+    assert out.iloc[:2].equals(wide.iloc[:2]) and out.iloc[3].equals(wide.iloc[3])
+
+
+def test_forecast_fill_never_looks_ahead():
+    idx = pd.date_range("2020-01-01", periods=5, freq="D")
+    wide = pd.DataFrame({f"fc_tx_h{k}": [1.0, 2.0, np.nan, np.nan, 100.0] for k in range(2)}, index=idx)
+    out = _fill_from_previous_issue(wide)
+    assert out.iloc[2:4].max().max() < 100.0
 
 
 # ------------------------------------------------------------------ coordinates

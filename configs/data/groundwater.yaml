@@ -15,4 +15,3 @@ build:
   zero_is_missing: true
   max_missing_target: 100     # after daily reindexing
   max_missing_weather: 100    # weather locations with more NaNs in any column are dropped
-  interpolation: linear

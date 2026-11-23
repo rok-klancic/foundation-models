@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 ID_COLUMNS = ["domain_meteosiId", "valid_UTC", "tsValid_issued"]
@@ -88,11 +89,35 @@ def build_forecast_frame(raw: pd.DataFrame, build_cfg: dict[str, Any]) -> pd.Dat
     wide = long.unstack("lead").copy()
     wide.columns = [f"{FORECAST_PREFIX}{var}_h{lead}" for var, lead in wide.columns]
 
-    # Complete daily index, then fill: numeric temperatures by interpolation, the rest by ffill/bfill.
-    wide = wide.reindex(pd.date_range(start, end, freq="D"))
-    numeric = [c for c in wide.columns if any(c.startswith(f"{FORECAST_PREFIX}{v}_h") for v in NUMERIC_VARIABLES)]
-    wide[numeric] = wide[numeric].interpolate(method="linear").bfill().ffill()
-    other = [c for c in wide.columns if c not in numeric]
-    wide[other] = wide[other].ffill().bfill()
+    # Complete daily index, then fill causally from earlier issue dates.
+    wide = _fill_from_previous_issue(wide.reindex(pd.date_range(start, end, freq="D")))
     wide.index.name = "ds"
     return wide.copy().reset_index()
+
+
+_COLUMN_RE = re.compile(rf"^({FORECAST_PREFIX}.+)_h(\d+)$")
+
+
+def _fill_from_previous_issue(wide: pd.DataFrame) -> pd.DataFrame:
+    """Fill missing ``fc_<var>_h<k>`` cells using only forecasts issued on earlier days.
+
+    The best substitute for the lead-``k`` forecast issued on day ``t`` is what was known about the
+    same valid day ``t+k`` the day before, i.e. the lead-``k+1`` forecast issued on ``t-1`` (for the
+    longest lead, which has no such forecast, the same lead of ``t-1``). Days are processed in order,
+    so gaps of several days chain backwards. Cells with no earlier issue date (the very start of the
+    window) are back-filled.
+    """
+    cols = list(wide.columns)
+    position = {c: i for i, c in enumerate(cols)}
+    source = np.arange(len(cols))  # column to copy from when column i is missing
+    for c in cols:
+        match = _COLUMN_RE.match(c)
+        if match:
+            source[position[c]] = position.get(f"{match.group(1)}_h{int(match.group(2)) + 1}", position[c])
+
+    values = wide.to_numpy(dtype=float, copy=True)
+    for i in range(1, len(values)):
+        missing = np.isnan(values[i])
+        if missing.any():
+            values[i, missing] = values[i - 1, source[missing]]
+    return pd.DataFrame(values, index=wide.index, columns=wide.columns).bfill()

@@ -56,7 +56,11 @@ def run_experiment(
     preds = forecaster.predict(df, protocol.test_origins)
     predict_seconds = time.time() - t0
 
-    scored = attach_truth(restrict_to_windows(preds, protocol.test_windows), df)
+    in_window = restrict_to_windows(preds, protocol.test_windows)
+    scored = attach_truth(in_window, df)
+    n_unobserved_dropped = len(in_window) - len(scored)
+    if n_unobserved_dropped:
+        print(f"[{dataset}/{model}] {n_unobserved_dropped} of {len(in_window)} predictions dropped (unobserved target days)")
     metrics = cfg["metrics"]
     per_station = score(scored, metrics)
     summary = summarize(per_station, metrics)
@@ -71,6 +75,8 @@ def run_experiment(
             "predict_seconds": round(predict_seconds, 2),
             "n_stations": int(n_stations),
             "n_test_origins": int(len(protocol.test_origins)),
+            "n_scored": int(len(scored)),
+            "n_unobserved_dropped": int(n_unobserved_dropped),
         }
         save_run(run_dir, cfg, params, per_station, summary, scored)
         print(f"[{dataset}/{model}] saved to {run_dir}")

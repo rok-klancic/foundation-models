@@ -15,5 +15,4 @@ build:
   zero_is_missing: false
   max_missing_target: 100
   max_missing_weather: 100
-  interpolation: linear
   clean_station_names: true   # strip Roman numerals etc. before geocoding
