@@ -9,16 +9,19 @@ from foundation_models.data.stations import (
     build_mapping,
     clean_target_series,
     fill_gaps,
+    longest_gap,
     pick_candidate,
     resolve_coordinates,
     validate_mapping,
 )
+from foundation_models.data.weather import clean_weather
 
+WINDOW = {"start": "2015-01-01", "end": "2016-12-31"}  # 731 days
 BUILD = {
-    "window": {"start": "2015-01-01", "end": "2016-12-31"},
+    "window": WINDOW,
     "min_years_covered": 2,
-    "min_rows": 0,
-    "max_missing_target": 5,
+    "max_missing_target_frac": 0.01,  # 7.3 days of 731
+    "max_gap_target_days": 7,
 }
 
 
@@ -36,7 +39,7 @@ def _measurements() -> pd.DataFrame:
 
 def test_zero_is_missing_drops_station_with_placeholder_zeros():
     kept = clean_target_series(_measurements(), "altitude", {**BUILD, "zero_is_missing": True})
-    assert sorted(kept["unique_id"].unique()) == [1]  # station 2: 20 zero days > max_missing_target
+    assert sorted(kept["unique_id"].unique()) == [1]  # station 2: 20 zero days > the allowed share and gap
     assert kept["y"].gt(0).all()
 
 
@@ -44,6 +47,72 @@ def test_zeros_are_kept_when_flag_is_off():
     kept = clean_target_series(_measurements(), "altitude", {**BUILD, "zero_is_missing": False})
     assert sorted(kept["unique_id"].unique()) == [1, 2]
     assert (kept["y"] == 0).sum() == 20
+
+
+def _without_days(meas: pd.DataFrame, station: int, days: pd.DatetimeIndex) -> pd.DataFrame:
+    return meas[~((meas.station_id == station) & meas.date.isin(days))]
+
+
+def _kept_ids(meas: pd.DataFrame, **overrides) -> list[int]:
+    cfg = {**BUILD, "zero_is_missing": False, **overrides}
+    return sorted(clean_target_series(meas, "altitude", cfg)["unique_id"].unique())
+
+
+def test_long_gap_drops_a_station_even_if_the_total_is_small():
+    meas = _without_days(_measurements(), 1, pd.date_range("2015-06-01", periods=10))  # 1.4% of the days
+    assert _kept_ids(meas, max_missing_target_frac=0.05, max_gap_target_days=7) == [2]
+    assert _kept_ids(meas, max_missing_target_frac=0.05, max_gap_target_days=10) == [1, 2]
+
+
+def test_many_short_gaps_are_limited_by_the_share_of_missing_days():
+    days = pd.date_range("2015-01-05", periods=20, freq="30D")  # 20 isolated single-day gaps = 2.7%
+    meas = _without_days(_measurements(), 1, days)
+    assert _kept_ids(meas, max_missing_target_frac=0.02) == [2]
+    assert _kept_ids(meas, max_missing_target_frac=0.05) == [1, 2]
+
+
+@pytest.mark.parametrize(
+    "days", [pd.date_range("2015-01-01", periods=10), pd.date_range("2016-12-22", "2016-12-31")], ids=["leading", "trailing"]
+)
+def test_gaps_at_the_edges_of_the_window_count(days):
+    meas = _without_days(_measurements(), 1, days)
+    assert _kept_ids(meas, max_missing_target_frac=0.05, max_gap_target_days=7) == [2]
+
+
+def test_longest_gap():
+    def gap(*flags: int) -> int:
+        return longest_gap(np.array(flags, dtype=bool))
+
+    assert longest_gap(np.array([], dtype=bool)) == 0
+    assert gap(0, 0, 0) == 0
+    assert gap(1, 1, 0, 1) == 2  # leading run
+    assert gap(0, 1, 1, 1, 0, 1) == 3  # interior run
+    assert gap(0, 1, 0, 1, 1) == 2  # trailing run
+    assert gap(1, 1, 1, 1) == 4
+
+
+def _weather(missing: dict[int, pd.DatetimeIndex]) -> pd.DataFrame:
+    dates = pd.date_range(WINDOW["start"], WINDOW["end"])
+    frames = []
+    for loc, gone in missing.items():
+        df = pd.DataFrame({"location_id": loc, "date": dates, "temperature_avg": np.linspace(0, 20, len(dates))})
+        df.loc[df["date"].isin(gone), "temperature_avg"] = np.nan
+        frames.append(df)
+    return pd.concat(frames, ignore_index=True)
+
+
+def test_clean_weather_limits_the_share_of_missing_days_but_not_gap_length():
+    dates = pd.date_range(WINDOW["start"], WINDOW["end"])
+    weather = _weather(
+        {
+            1: dates[::16][:44],  # 44 spread-out days = 6.0%  -> dropped
+            2: dates[::25][:29],  # 29 days = 4.0%             -> kept
+            3: dates[100:110],  # one 10-day gap = 1.4%      -> kept (no gap rule for weather)
+        }
+    )
+    out = clean_weather(weather, ["temperature_avg"], {"window": WINDOW, "max_missing_weather_frac": 0.05})
+    assert sorted(out["location_id"].unique()) == [2, 3]
+    assert out["temperature_avg"].notna().all()  # kept locations are gap-filled
 
 
 def test_fill_gaps_is_causal():

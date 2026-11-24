@@ -59,7 +59,8 @@ class TabularForecaster(BaseForecaster):
             models = []
             for h in range(1, self.horizon_max + 1):
                 y = targets[f"target_h{h}"].to_numpy()
-                ok = mask & ~np.isnan(y)  # the last h rows of each station have no target yet
+                # the last h rows of each station have no target yet; gap-filled target days are NaN too
+                ok = mask & ~np.isnan(y)
                 pipe = self._pipeline()
                 if self.select_k and self.select_k > X.shape[1]:
                     pipe.set_params(select__k="all")

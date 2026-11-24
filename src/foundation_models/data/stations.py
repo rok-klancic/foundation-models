@@ -46,14 +46,24 @@ def fill_gaps(df: pd.DataFrame, id_col: str, value_cols: list[str]) -> pd.DataFr
     return df
 
 
+def longest_gap(missing: np.ndarray) -> int:
+    """Length of the longest run of ``True`` in a 1-D boolean array (0 if there is none)."""
+    padded = np.concatenate([[0], np.asarray(missing, dtype=np.int8), [0]])
+    step = np.diff(padded)
+    starts, ends = np.flatnonzero(step == 1), np.flatnonzero(step == -1)
+    return int((ends - starts).max()) if len(starts) else 0
+
+
 def clean_target_series(meas: pd.DataFrame, target: str, build_cfg: dict[str, Any]) -> pd.DataFrame:
     """Raw measurements -> complete daily series ``[unique_id(int), ds, y, y_observed]`` for kept stations.
 
     Gaps are filled causally (``fill_gaps``); ``y_observed`` is False on the filled days.
 
-    Station filters (same as the original notebooks, thresholds from the data config):
-    1. data in every year of the window, 2. at least ``min_rows`` raw rows,
-    3. at most ``max_missing_target`` missing days after daily reindexing.
+    Station filters (hard constraints, thresholds from the data config), in this order:
+    1. data in at least ``min_years_covered`` years of the window,
+    2. at most ``max_missing_target_frac`` of the window's days missing after daily reindexing,
+    3. no run of missing days longer than ``max_gap_target_days`` (a gap at the start or the end of
+       the window counts as well).
 
     With ``zero_is_missing`` an exact 0.0 is first turned into NaN (a placeholder in the groundwater
     table), so such days count as missing in the filters above and a station with too many is dropped.
@@ -74,14 +84,17 @@ def clean_target_series(meas: pd.DataFrame, target: str, build_cfg: dict[str, An
         raise ValueError("min_years_covered is larger than the number of years in the window")
     meas = meas[meas["station_id"].isin(keep)]
 
-    rows_per_station = meas.groupby("station_id").size()
-    keep = rows_per_station[rows_per_station >= build_cfg.get("min_rows", 0)].index
-    meas = meas[meas["station_id"].isin(keep)]
-
     daily = reindex_daily(meas, "station_id", "date", [target], start, end)
-    missing = daily.groupby("station_id")[target].apply(lambda s: s.isna().sum())
-    keep = missing[missing <= build_cfg["max_missing_target"]].index
-    daily = daily[daily["station_id"].isin(keep)]
+    n_days = len(daily_index(start, end))
+    by_station = daily[target].isna().groupby(daily["station_id"])
+    too_many = by_station.sum() / n_days > build_cfg["max_missing_target_frac"]
+    too_long = by_station.apply(lambda s: longest_gap(s.to_numpy())) > build_cfg["max_gap_target_days"]
+    print(
+        f"[stations] {target}: {len(too_many)} stations with data in >= {build_cfg['min_years_covered']} years; "
+        f"dropped {int(too_many.sum())} for > {build_cfg['max_missing_target_frac']:.0%} missing days, "
+        f"{int((~too_many & too_long).sum())} more for a gap > {build_cfg['max_gap_target_days']} days"
+    )
+    daily = daily[daily["station_id"].isin(too_many.index[~(too_many | too_long)])]
 
     # Remember which days were really measured: filled days are not scored in the evaluation.
     observed = daily[target].notna()

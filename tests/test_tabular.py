@@ -1,7 +1,9 @@
 import numpy as np
+import pandas as pd
 import pytest
 
 from foundation_models.evaluation import PREDICTION_COLUMNS, attach_truth, score
+from foundation_models.features import horizon_targets
 from foundation_models.models.tabular import RidgeForecaster, XGBoostForecaster
 from foundation_models.splits import build_protocol, restrict_to_windows
 
@@ -40,6 +42,38 @@ def test_no_future_leakage(cls, model_cfg, frame, cfg, covariates):
     tampered.loc[future, num_cols] = 12345.0
     after = model.predict(tampered, origin)
     assert np.allclose(before["y_hat"], after["y_hat"])
+
+
+FILLED_DAYS = pd.date_range("2015-03-01", periods=4)
+
+
+def _with_filled_days(frame: pd.DataFrame) -> pd.DataFrame:
+    """Station "a" has four gap-filled days (``y_observed`` False); everything else was measured."""
+    out = frame.assign(y_observed=True)
+    out.loc[(out["unique_id"] == "a") & out["ds"].isin(FILLED_DAYS), "y_observed"] = False
+    return out
+
+
+@pytest.mark.parametrize("transform", ["diff", "level"])
+def test_filled_target_days_are_not_training_labels(frame, transform):
+    masked = horizon_targets(_with_filled_days(frame), 5, transform)
+    plain = horizon_targets(frame, 5, transform)
+    for h in range(1, 6):
+        col = f"target_h{h}"
+        newly_nan = (masked[col].isna() & plain[col].notna()).to_numpy()
+        # exactly the origins whose target day t+h is a filled day lose their label
+        expected = ((frame["unique_id"] == "a") & frame["ds"].isin(FILLED_DAYS - pd.Timedelta(days=h))).to_numpy()
+        assert np.array_equal(newly_nan, expected)
+        assert np.allclose(masked[col][~newly_nan], plain[col][~newly_nan], equal_nan=True)
+
+
+def test_fit_on_a_frame_with_filled_days(frame, cfg, covariates):
+    filled = _with_filled_days(frame)
+    p = build_protocol(filled, cfg)
+    model = RidgeForecaster({"params": {"alpha": 1.0}}, 5, covariates, 0).fit(p.train_val)
+    preds = model.predict(filled, p.test_origins)
+    assert list(preds.columns) == PREDICTION_COLUMNS
+    assert np.isfinite(preds["y_hat"]).all()
 
 
 def test_global_scope_and_feature_selection(frame, cfg, covariates):

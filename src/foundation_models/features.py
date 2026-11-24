@@ -58,10 +58,20 @@ def build_features(
 
 
 def horizon_targets(df: pd.DataFrame, horizon_max: int, transform: str = "diff") -> pd.DataFrame:
-    """Direct-forecast targets ``target_h{h}`` = y_{t+h} (or y_{t+h} - y_t), NaN where unavailable."""
+    """Direct-forecast targets ``target_h{h}`` = y_{t+h} (or y_{t+h} - y_t), NaN where unavailable.
+
+    If ``df`` has a ``y_observed`` column, a target whose day ``t+h`` was gap-filled is NaN as well: a
+    carried-forward value is not a measurement, so it is not a label (evaluation skips these days too).
+    Only the target day is masked, not the origin ``t``: an example that starts from a stale filled
+    value looks exactly like inference at a filled origin.
+    """
     by_station = df.groupby("unique_id", sort=False)["y"]
+    observed = df["y_observed"].astype(bool).groupby(df["unique_id"], sort=False) if "y_observed" in df.columns else None
     out = {}
     for h in range(1, horizon_max + 1):
         future = by_station.shift(-h)
-        out[f"target_h{h}"] = future - df["y"] if transform == "diff" else future
+        target = future - df["y"] if transform == "diff" else future
+        if observed is not None:
+            target = target.where(observed.shift(-h, fill_value=True))
+        out[f"target_h{h}"] = target
     return pd.DataFrame(out, index=df.index)

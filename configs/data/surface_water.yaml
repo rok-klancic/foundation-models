@@ -9,10 +9,11 @@ build:
   drop_measurement_columns: [flow]
   window: {start: "2010-01-01", end: "2017-12-31"}
   min_years_covered: 8
-  min_rows: 0
   # A level of 0 can be a real dry channel here (stations 4450, 5820: the level recedes into 0,
   # and flow is ~0 too), so zeros are kept as measurements.
   zero_is_missing: false
-  max_missing_target: 100
-  max_missing_weather: 100
+  # Station filters, applied after daily reindexing to the window (hard constraints):
+  max_missing_target_frac: 0.05   # at most this share of the window's days missing ...
+  max_gap_target_days: 7          # ... and no run of missing days longer than this
+  max_missing_weather_frac: 0.05  # weather locations: same share, in every used feature
   clean_station_names: true   # strip Roman numerals etc. before geocoding
