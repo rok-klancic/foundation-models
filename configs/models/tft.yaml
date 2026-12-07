@@ -1,0 +1,32 @@
+# Deep learning #2: Temporal Fusion Transformer (neuralforecast). One global univariate model.
+# Covariates:
+#   weather_obs      -> hist_exog_list (past-only)
+#   weather_forecast -> futr_exog_list (known future; lead-k forecast issued at the origin for step k,
+#                       a date-hashed lead 1..5 forecast for past/training days, see history_lead)
+name: tft
+family: deep_learning
+covariates: []
+forecast_variables: null       # null = all forecast variables; or a list, e.g. [fc_tn, fc_tx]
+history_lead: random           # lead of the forecast used for past days: random (date hash, 1..5) | int 0..5 (old: 1)
+lead_feature: true             # add the future covariate fc_lead (lead of each forecast value); needs history_lead: random
+params:
+  input_size: 120              # look-back window in days
+  hidden_size: 64              # must be divisible by n_head
+  n_head: 4
+  attn_dropout: 0.0
+  dropout: 0.1
+  n_rnn_layers: 1
+  rnn_type: lstm               # lstm | gru
+  grn_activation: ELU
+  max_steps: 1000
+  learning_rate: 1.0e-3
+  batch_size: 32
+  windows_batch_size: 256      # training windows per step; neuralforecast's default 1024 OOMs an 8 GB GPU with all covariates
+  loss: mae                   # mae | mse | huber
+  scaler_type: standard
+search_space:
+  input_size: {type: categorical, choices: [60, 120, 240]}
+  hidden_size: {type: categorical, choices: [32, 64, 128]}
+  n_head: {type: categorical, choices: [1, 2, 4]}
+  learning_rate: {type: float, low: 1.0e-4, high: 5.0e-3, log: true}
+  dropout: {type: float, low: 0.0, high: 0.4}

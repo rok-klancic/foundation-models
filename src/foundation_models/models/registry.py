@@ -10,8 +10,8 @@ _REGISTRY: dict[str, str] = {
     "naive": "foundation_models.models.naive:NaiveForecaster",
     "ridge": "foundation_models.models.tabular:RidgeForecaster",
     "xgboost": "foundation_models.models.tabular:XGBoostForecaster",
-    "patchtst": "foundation_models.models.neural:PatchTSTForecaster",
-    "itransformer": "foundation_models.models.neural:ITransformerForecaster",
+    "nhits": "foundation_models.models.neural:NHITSForecaster",
+    "tft": "foundation_models.models.neural:TFTForecaster",
     "timesfm": "foundation_models.models.timesfm:TimesFM3Forecaster",
     "chronos2": "foundation_models.models.chronos:Chronos2Forecaster",
 }

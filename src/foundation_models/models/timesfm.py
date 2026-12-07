@@ -1,8 +1,9 @@
 """TimesFM 3.0 (Google): zero-shot forecasting with native covariate support.
 
 Observed weather -> ``past_only_covariates`` (shape ``(n_obs, L)``).
-Weather-forecast variables -> ``past_future_covariates`` (shape ``(n_fc, L + H)``): lead-0 values over
-the context followed by the forecasts issued at the origin for the next H days.
+Weather-forecast variables -> ``past_future_covariates`` (shape ``(n_fc, L + H)``): forecasts of a
+date-hashed lead 1..H over the context (config ``history_lead``) followed by the forecasts issued at the
+origin for the next H days.
 
 NOTE: the TimesFM 3.0 pretrained weights are released under a non-commercial license.
 """
@@ -37,7 +38,10 @@ class TimesFM3Forecaster(BaseForecaster):
     def predict(self, history: pd.DataFrame, origins: pd.DataFrame) -> pd.DataFrame:
         context_length = int(self.params.get("context_length", 512))
         batch_size = int(self.params.get("batch_size", 32))
-        builder = WindowBuilder(history, self.covariates, self.horizon_max, context_length)
+        builder = WindowBuilder(
+            history, self.covariates, self.horizon_max, context_length,
+            history_lead=self.cfg.get("history_lead", "random"),
+        )
         has_obs, has_fc = bool(builder.obs_cols), bool(builder.fc_vars)
 
         outputs: list[np.ndarray] = []

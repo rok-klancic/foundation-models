@@ -6,7 +6,7 @@ Comparison of three model families on **groundwater** (aquifer water-table altit
 | Family | Models | Library |
 |---|---|---|
 | Classical ML | Ridge regression, XGBoost | scikit-learn, xgboost |
-| Deep learning | PatchTST, iTransformer | neuralforecast |
+| Deep learning | N-HiTS, TFT | neuralforecast |
 | Time series foundation models (zero-shot) | TimesFM 3.0, Chronos-2 | `timesfm`, `chronos-forecasting` |
 
 A persistence baseline (`naive`) is included as a reference.
@@ -125,12 +125,22 @@ Tests check that forecasts do not change when everything after an origin is alte
 | Model | weather_obs | weather_forecast |
 |---|---|---|
 | Ridge, XGBoost | lag/rolling features | raw forecast columns |
-| PatchTST | not supported by neuralforecast | not supported |
-| iTransformer | not supported | future covariates (a numeric subset, `forecast_variables`) |
+| N-HiTS | historic exog (`hist_exog_list`) | future exog (`futr_exog_list`), optional subset `forecast_variables` |
+| TFT | historic exog (`hist_exog_list`) | future exog (`futr_exog_list`), optional subset `forecast_variables` |
 | TimesFM 3 | past-only covariates | past-and-future covariates |
 | Chronos-2 | past covariates | known-future covariates |
 
 Requesting an unsupported group raises an error instead of silently ignoring it.
+
+**Forecast lead of past days.** At an origin `t` the forecast for step `k` is the lead-`k` forecast issued on `t`,
+so its noise grows with `k`. For *past* days (training days of N-HiTS/TFT, the input window, and the context of
+TimesFM/Chronos-2) the covariate must come from somewhere too. Using one fixed lead (lead 1 / lead 0, the old
+behaviour) shows the model cleaner forecasts than it gets at long horizons. Instead the forecast of each past day
+`d` is the one issued `L` days earlier (`d-L`, so nothing from the future), with `L` in `1..5` a hash of the date
+(`history_lead: random`): deterministic, identical in `fit`/`predict`/every run, and uniform like the test horizon.
+N-HiTS and TFT also get a future covariate `fc_lead` (the `L` of each value; `k` at step `k`) so they can learn
+how far to trust a forecast (`lead_feature: true`).
+Old behaviour: `--set model.history_lead=1 model.lead_feature=false` (neural), `model.history_lead=0` (FMs).
 
 ### Results
 

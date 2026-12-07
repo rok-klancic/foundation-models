@@ -1,8 +1,9 @@
 """Chronos-2 (Amazon): zero-shot forecasting with past and known-future covariates.
 
 Observed weather is passed as past-only covariates. The weather forecast variables are passed as
-known-future covariates: their past values come from the lead-0 forecasts, their future values
-from the forecasts issued at the origin (see ``windows.py``).
+known-future covariates: their past values come from forecasts of a date-hashed lead 1..H (config
+``history_lead``, so the context has the same forecast noise as the horizon), their future values from
+the forecasts issued at the origin (see ``windows.py``).
 """
 
 from __future__ import annotations
@@ -36,7 +37,10 @@ class Chronos2Forecaster(BaseForecaster):
     def predict(self, history: pd.DataFrame, origins: pd.DataFrame) -> pd.DataFrame:
         context_length = int(self.params.get("context_length", 512))
         batch_size = int(self.params.get("batch_size", 64))
-        builder = WindowBuilder(history, self.covariates, self.horizon_max, context_length)
+        builder = WindowBuilder(
+            history, self.covariates, self.horizon_max, context_length,
+            history_lead=self.cfg.get("history_lead", "random"),
+        )
         use_covariates = bool(self.obs_names or builder.fc_vars)
 
         outputs: list[np.ndarray] = []
