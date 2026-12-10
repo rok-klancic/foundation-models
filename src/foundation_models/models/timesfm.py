@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from foundation_models.models.base import BaseForecaster
-from foundation_models.models.windows import OriginWindow, WindowBuilder
+from foundation_models.models.windows import OriginWindow, WindowBuilder, parse_context_length
 
 
 class TimesFM3Forecaster(BaseForecaster):
@@ -36,7 +36,7 @@ class TimesFM3Forecaster(BaseForecaster):
         return self._model
 
     def predict(self, history: pd.DataFrame, origins: pd.DataFrame) -> pd.DataFrame:
-        context_length = int(self.params.get("context_length", 512))
+        context_length = parse_context_length(self.params.get("context_length", 512))  # None = whole history
         batch_size = int(self.params.get("batch_size", 32))
         builder = WindowBuilder(
             history, self.covariates, self.horizon_max, context_length,

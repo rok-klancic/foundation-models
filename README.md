@@ -148,8 +148,10 @@ Old behaviour: `--set model.history_lead=1 model.lead_feature=false` (neural), `
 `fm-run` writes `results/<dataset>/<model>/<timestamp>[_tag]/`: `config.yaml` (merged config used),
 `params.json` (model parameters, timings), `metrics.csv` (per station × horizon), `summary.csv`,
 `predictions.parquet` (git-ignored). `fm-report` aggregates the latest run of each configuration.
-Use `--tune` for an optuna search on the validation window (search space in the model config, 15 trials). Trials
-are scored by the mean validation **MAE** (minimised).
+Use `--tune` for an optuna search on the validation window (search space in the model config, 15 TPE trials). Trials
+are scored by the mean validation **MAE** (minimised). A search space made only of categorical parameters is
+tried exhaustively, once per combination, instead: the foundation models (TimesFM 3, Chronos-2) search
+`context_length` over `180, 365, 730, all_available` (the whole history up to the origin), i.e. 4 trials.
 
 ### Training N-HiTS / TFT: early stopping, tuning and the final refit
 

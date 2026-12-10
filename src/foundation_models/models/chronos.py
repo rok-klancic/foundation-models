@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from foundation_models.models.base import BaseForecaster
-from foundation_models.models.windows import WindowBuilder
+from foundation_models.models.windows import WindowBuilder, parse_context_length
 
 
 class Chronos2Forecaster(BaseForecaster):
@@ -35,7 +35,7 @@ class Chronos2Forecaster(BaseForecaster):
         return self._pipeline
 
     def predict(self, history: pd.DataFrame, origins: pd.DataFrame) -> pd.DataFrame:
-        context_length = int(self.params.get("context_length", 512))
+        context_length = parse_context_length(self.params.get("context_length", 512))  # None = whole history
         batch_size = int(self.params.get("batch_size", 64))
         builder = WindowBuilder(
             history, self.covariates, self.horizon_max, context_length,

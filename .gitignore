@@ -192,3 +192,7 @@ NIXTLA_API_KEY.txt
 
 # serialized objects (datasets live in data/processed as parquet)
 *.joblib
+
+
+# Results
+/results/

@@ -3,6 +3,7 @@
 For an origin ``t`` the model sees:
 
 * ``y``           the last ``context_length`` target values up to and including ``t``
+                  (``context_length=None`` / ``"all_available"``: the whole history up to ``t``)
 * ``obs``         observed weather over the same days (past-only covariates)
 * ``fc_past``     the weather-forecast variables over the same days. Each day uses the forecast for that
                   day issued ``L`` days earlier (``history_lead``): ``L`` is a hash of the date in
@@ -24,6 +25,21 @@ import numpy as np
 import pandas as pd
 
 _LEAD = re.compile(r"^(?P<var>.+)_h(?P<lead>\d+)$")
+
+ALL_AVAILABLE = "all_available"
+
+
+def parse_context_length(value: object) -> int | None:
+    """Config value -> number of context days, or ``None`` for the whole history (``"all_available"``)."""
+    if value is None or value == ALL_AVAILABLE:
+        return None
+    try:
+        n = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        raise ValueError(f"context_length must be a positive int or {ALL_AVAILABLE!r}, got {value!r}") from None
+    if n <= 0:
+        raise ValueError(f"context_length must be a positive int or {ALL_AVAILABLE!r}, got {value!r}")
+    return n
 
 
 def forecast_variables(columns: list[str]) -> list[str]:
@@ -100,7 +116,7 @@ class WindowBuilder:
         history: pd.DataFrame,
         covariates: dict[str, list[str]],
         horizon_max: int,
-        context_length: int,
+        context_length: int | None,
         fc_variables: list[str] | None = None,
         history_lead: int | str = 0,
     ) -> None:
@@ -133,7 +149,7 @@ class WindowBuilder:
         pos = int(np.searchsorted(s["ds"], np.datetime64(cutoff)))
         if pos >= len(s["ds"]) or s["ds"][pos] != np.datetime64(cutoff):
             raise ValueError(f"Origin {cutoff} not found for station {uid}")
-        lo = max(0, pos + 1 - self.context_length)
+        lo = 0 if self.context_length is None else max(0, pos + 1 - self.context_length)
         sl = slice(lo, pos + 1)
         n_fc = len(self.fc_vars)
         return OriginWindow(

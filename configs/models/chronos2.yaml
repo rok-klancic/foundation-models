@@ -7,8 +7,8 @@ covariates: []
 history_lead: random           # lead of the forecast used as covariate of context days: random (date hash, 1..5) | int 0..5 (old: 0)
 params:
   checkpoint: amazon/chronos-2
-  context_length: 512
+  context_length: 512        # days of history; an int, or all_available = the whole history up to the origin
   batch_size: 64
   device: null               # null = cuda if available else cpu
-search_space:
-  context_length: {type: categorical, choices: [128, 256, 512, 1024]}
+search_space:                # all-categorical -> exhaustive grid (one trial per value)
+  context_length: {type: categorical, choices: [180, 365, 730, all_available]}

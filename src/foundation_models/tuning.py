@@ -8,6 +8,9 @@ The search space is declared in the model config, e.g.::
       booster: {type: categorical, choices: [gbtree, dart]}
 
 Each trial is scored by the mean MAE over stations and horizons on the validation target days (minimised).
+Spaces made only of categorical parameters (the foundation models' ``context_length``) are searched exhaustively
+(optuna ``GridSampler``, one trial per combination, ``tuning.n_trials`` ignored); other spaces use TPE for
+``tuning.n_trials`` trials.
 
 * Models without early stopping (ridge, lightgbm) fit on the training window.
 * Models with early stopping (N-HiTS, TFT) fit on train + validation with the validation window held out:
@@ -20,6 +23,7 @@ Each trial is scored by the mean MAE over stations and horizons on the validatio
 from __future__ import annotations
 
 import copy
+import math
 import statistics
 from typing import Any
 
@@ -102,15 +106,22 @@ def tune(
         value = validation_score(model, df, protocol)
         return FAILED if not np.isfinite(value) else value
 
-    sampler = optuna.samplers.TPESampler(seed=cfg["seed"])
     tcfg = cfg["tuning"]
+    n_trials = int(tcfg["n_trials"])
+    if all(s["type"] == "categorical" for s in space.values()):
+        # a purely categorical space is small: try every combination exactly once instead of sampling
+        sampler = optuna.samplers.GridSampler({k: list(s["choices"]) for k, s in space.items()}, seed=cfg["seed"])
+        n_trials = math.prod(len(s["choices"]) for s in space.values())
+        print(f"[tuning] categorical-only search space: grid search over {n_trials} combinations")
+    else:
+        sampler = optuna.samplers.TPESampler(seed=cfg["seed"])
     pruner = (
         optuna.pruners.MedianPruner(n_startup_trials=int(tcfg.get("pruner_startup_trials", 5)), n_warmup_steps=int(tcfg.get("pruner_warmup_steps", 100)))
         if early else optuna.pruners.NopPruner()
     )
     study = optuna.create_study(direction="minimize", sampler=sampler, pruner=pruner)
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    study.optimize(objective, n_trials=tcfg["n_trials"])
+    study.optimize(objective, n_trials=n_trials)
 
     n_pruned = sum(t.state == optuna.trial.TrialState.PRUNED for t in study.trials)
     print(f"[tuning] best validation MAE = {study.best_value:.4f}  params = {study.best_params}"

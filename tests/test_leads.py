@@ -4,7 +4,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from foundation_models.models.windows import WindowBuilder, hashed_lead, lagged_lead_forecasts, resolve_leads
+from foundation_models.models.windows import (
+    WindowBuilder,
+    hashed_lead,
+    lagged_lead_forecasts,
+    parse_context_length,
+    resolve_leads,
+)
 
 H = 5
 
@@ -79,6 +85,26 @@ def test_window_builder_past_forecasts():
     np.testing.assert_array_equal(w.fc_past[:, 0], 1000.0 * leads + (np.arange(11, 31) - leads))
     # the horizon: lead k issued on the origin day
     np.testing.assert_array_equal(w.fc_future[:, 0], [1000.0 * k + 30 for k in range(1, H + 1)])
+
+
+def test_parse_context_length():
+    assert parse_context_length("all_available") is None and parse_context_length(None) is None
+    assert parse_context_length(365) == 365 and parse_context_length("180") == 180
+    for bad in ("foo", 0, -5):
+        with pytest.raises(ValueError, match="context_length"):
+            parse_context_length(bad)
+
+
+def test_window_builder_all_available_uses_the_whole_history():
+    df = _lead_frame()
+    cols = {"weather_forecast": [c for c in df.columns if c.startswith("fc_")]}
+    builder = WindowBuilder(df, cols, H, context_length=parse_context_length("all_available"), history_lead=1)
+    for pos in (0, 7, 30):
+        w = builder.get("a", df["ds"].iloc[pos])
+        np.testing.assert_array_equal(w.y, np.arange(pos + 1, dtype=float))
+    # a fixed length longer than the history gives the same window
+    long = WindowBuilder(df, cols, H, context_length=365, history_lead=1).get("a", df["ds"].iloc[30])
+    np.testing.assert_array_equal(long.y, builder.get("a", df["ds"].iloc[30]).y)
 
 
 def test_window_builder_ignores_everything_after_the_origin():
