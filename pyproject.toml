@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-classical = ["xgboost>=2.0"]
+classical = ["lightgbm>=4.0"]
 deep = ["neuralforecast>=3.0"]
 foundation = [
     "timesfm[torch]>=3.0",

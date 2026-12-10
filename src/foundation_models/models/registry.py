@@ -9,7 +9,7 @@ from foundation_models.models.base import BaseForecaster
 _REGISTRY: dict[str, str] = {
     "naive": "foundation_models.models.naive:NaiveForecaster",
     "ridge": "foundation_models.models.tabular:RidgeForecaster",
-    "xgboost": "foundation_models.models.tabular:XGBoostForecaster",
+    "lightgbm": "foundation_models.models.tabular:LightGBMForecaster",
     "nhits": "foundation_models.models.neural:NHITSForecaster",
     "tft": "foundation_models.models.neural:TFTForecaster",
     "timesfm": "foundation_models.models.timesfm:TimesFM3Forecaster",

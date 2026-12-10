@@ -5,7 +5,7 @@ Comparison of three model families on **groundwater** (aquifer water-table altit
 
 | Family | Models | Library |
 |---|---|---|
-| Classical ML | Ridge regression, XGBoost | scikit-learn, xgboost |
+| Classical ML | Ridge regression, LightGBM | scikit-learn, lightgbm |
 | Deep learning | N-HiTS, TFT | neuralforecast |
 | Time series foundation models (zero-shot) | TimesFM 3.0, Chronos-2 | `timesfm`, `chronos-forecasting` |
 
@@ -125,7 +125,7 @@ Tests check that forecasts do not change when everything after an origin is alte
 
 | Model | weather_obs | weather_forecast |
 |---|---|---|
-| Ridge, XGBoost | lag/rolling features | raw forecast columns |
+| Ridge, LightGBM | lag/rolling features | raw forecast columns |
 | N-HiTS | historic exog (`hist_exog_list`) | future exog (`futr_exog_list`), optional subset `forecast_variables` |
 | TFT | historic exog (`hist_exog_list`) | future exog (`futr_exog_list`), optional subset `forecast_variables` |
 | TimesFM 3 | past-only covariates | past-and-future covariates |

@@ -1,4 +1,4 @@
-"""Run-time feature engineering for the tabular models (XGBoost, Ridge).
+"""Run-time feature engineering for the tabular models (LightGBM, Ridge).
 
 Replaces the old pre-baked ``shift`` / ``average`` / ``diff`` columns (a 2.7 GB file) with
 vectorised, config-driven features. **Every feature at row t only depends on rows <= t** (plus the

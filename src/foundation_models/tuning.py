@@ -9,7 +9,7 @@ The search space is declared in the model config, e.g.::
 
 Each trial is scored by the mean MAE over stations and horizons on the validation target days (minimised).
 
-* Models without early stopping (ridge, xgboost) fit on the training window.
+* Models without early stopping (ridge, lightgbm) fit on the training window.
 * Models with early stopping (N-HiTS, TFT) fit on train + validation with the validation window held out:
   training stops when the validation error has not improved for a few checks and the best weights are kept, so
   the same window decides the stopping step and scores the trial. The validation error is reported to Optuna

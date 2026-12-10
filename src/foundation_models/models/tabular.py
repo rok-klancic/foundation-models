@@ -1,4 +1,4 @@
-"""Classical ML: Ridge regression and XGBoost with a direct multi-horizon strategy.
+"""Classical ML: Ridge regression and LightGBM with a direct multi-horizon strategy.
 
 One regressor per forecast horizon ``h`` predicts ``y_{t+h}`` (or the change ``y_{t+h} - y_t``,
 ``target_transform: diff``, the default) from features built at the forecast origin ``t``.
@@ -96,22 +96,26 @@ class RidgeForecaster(TabularForecaster):
         return Ridge(alpha=float(self.params.get("alpha", 1.0)))
 
 
-class XGBoostForecaster(TabularForecaster):
-    name = "xgboost"
+class LightGBMForecaster(TabularForecaster):
+    name = "lightgbm"
 
     def make_regressor(self) -> RegressorMixin:
-        from xgboost import XGBRegressor
+        from lightgbm import LGBMRegressor
 
         p = self.params
-        return XGBRegressor(
-            n_estimators=int(p.get("n_estimators", 300)),
-            max_depth=int(p.get("max_depth", 4)),
+        return LGBMRegressor(
+            n_estimators=int(p.get("n_estimators", 400)),
             learning_rate=float(p.get("learning_rate", 0.05)),
+            num_leaves=int(p.get("num_leaves", 15)),
+            min_child_samples=int(p.get("min_child_samples", 20)),
             subsample=float(p.get("subsample", 0.8)),
+            subsample_freq=int(p.get("subsample_freq", 1)),  # 0 would silently disable `subsample`
             colsample_bytree=float(p.get("colsample_bytree", 0.8)),
-            min_child_weight=float(p.get("min_child_weight", 1.0)),
             reg_lambda=float(p.get("reg_lambda", 1.0)),
-            tree_method="hist",
+            reg_alpha=float(p.get("reg_alpha", 0.0)),
+            min_split_gain=float(p.get("min_split_gain", 0.0)),
+            max_depth=int(p.get("max_depth", -1)),  # tree size is controlled by num_leaves
             n_jobs=int(p.get("n_jobs", -1)),
             random_state=self.seed,
+            verbose=-1,
         )

@@ -4,12 +4,12 @@ import pytest
 
 from foundation_models.evaluation import PREDICTION_COLUMNS, attach_truth, score
 from foundation_models.features import horizon_targets
-from foundation_models.models.tabular import RidgeForecaster, XGBoostForecaster
+from foundation_models.models.tabular import LightGBMForecaster, RidgeForecaster
 from foundation_models.splits import build_protocol, restrict_to_windows
 
 CASES = [
     (RidgeForecaster, {"params": {"alpha": 1.0}}),
-    (XGBoostForecaster, {"params": {"n_estimators": 20, "max_depth": 2}}),
+    (LightGBMForecaster, {"params": {"n_estimators": 20, "num_leaves": 4, "min_child_samples": 5}}),
 ]
 
 
@@ -83,3 +83,10 @@ def test_global_scope_and_feature_selection(frame, cfg, covariates):
     preds = model.predict(frame, p.test_origins)
     assert set(model._models) == {"__global__"}
     assert np.isfinite(preds["y_hat"]).all()
+
+
+def test_lightgbm_params_reach_the_regressor():
+    default = LightGBMForecaster({"params": {}}, 5, {}, 7).make_regressor()
+    assert default.subsample_freq == 1 and default.max_depth == -1 and default.random_state == 7  # subsample is active
+    tuned = LightGBMForecaster({"params": {"num_leaves": 9, "min_child_samples": 33, "reg_lambda": 2.5}}, 5, {}, 0).make_regressor()
+    assert (tuned.num_leaves, tuned.min_child_samples, tuned.reg_lambda) == (9, 33, 2.5)

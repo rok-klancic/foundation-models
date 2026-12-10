@@ -1,0 +1,106 @@
+seed: 42
+horizon_max: 5
+split:
+  val_len: 365
+  test_len: 365
+  origin_stride: 7
+metrics:
+- r2
+- mae
+- rmse
+tuning:
+  enabled: true
+  n_trials: 4
+  pruner_startup_trials: 5
+  pruner_warmup_steps: 100
+tag: smoke_tune
+data:
+  name: groundwater
+  target: altitude
+  stations:
+  - 85065
+  - 85064
+  build:
+    table_stations: aquifer_stations
+    table_measurements: aquifer_measurements
+    drop_measurement_columns:
+    - level
+    window:
+      start: '2010-01-01'
+      end: '2017-12-31'
+    min_years_covered: 8
+    zero_is_missing: true
+    max_missing_target_frac: 0.05
+    max_gap_target_days: 7
+    max_missing_weather_frac: 0.05
+model:
+  name: lightgbm
+  family: classical
+  covariates:
+  - weather_obs
+  - weather_forecast
+  scope: per_station
+  target_transform: diff
+  features:
+    target_diffs:
+    - 1
+    - 2
+    - 3
+    - 5
+    - 7
+    - 10
+    weather_lags:
+    - 1
+    - 2
+    - 3
+    - 5
+    - 7
+    weather_windows:
+    - 3
+    - 7
+    - 14
+    calendar: true
+  params:
+    n_estimators: 400
+    learning_rate: 0.017240892195821537
+    num_leaves: 40
+    min_child_samples: 9
+    subsample: 0.6521211214797689
+    subsample_freq: 1
+    colsample_bytree: 0.4283831568974037
+    reg_lambda: 0.4205156450913872
+    reg_alpha: 0.0
+    min_split_gain: 0.0
+    max_depth: -1
+    select_k: null
+  search_space:
+    num_leaves:
+      type: int
+      low: 4
+      high: 64
+      log: true
+    min_child_samples:
+      type: int
+      low: 5
+      high: 100
+      log: true
+    learning_rate:
+      type: float
+      low: 0.01
+      high: 0.2
+      log: true
+    colsample_bytree:
+      type: float
+      low: 0.3
+      high: 1.0
+    subsample:
+      type: float
+      low: 0.5
+      high: 1.0
+    reg_lambda:
+      type: float
+      low: 0.001
+      high: 100.0
+      log: true
+dataset: groundwater
+model_name: lightgbm

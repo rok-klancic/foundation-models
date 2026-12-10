@@ -35,7 +35,7 @@ from foundation_models.paths import PROJECT_ROOT, RESULTS_DIR
 
 DATASETS = ["groundwater", "surface_water"]
 #: cheap -> expensive, so problems show up early
-MODELS = ["naive", "ridge", "xgboost", "nhits", "timesfm", "chronos2", "tft"]
+MODELS = ["naive", "ridge", "lightgbm", "nhits", "timesfm", "chronos2", "tft"]
 COVARIATE_SETS: dict[str, list[str]] = {
     "none": [],
     "obs": ["weather_obs"],

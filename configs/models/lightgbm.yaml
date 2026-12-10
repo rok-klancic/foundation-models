@@ -1,0 +1,31 @@
+# Classical ML #2: LightGBM, direct multi-horizon (one model per horizon).
+name: lightgbm
+family: classical
+covariates: []
+scope: per_station
+target_transform: diff
+features:
+  target_diffs: [1, 2, 3, 5, 7, 10]
+  weather_lags: [1, 2, 3, 5, 7]
+  weather_windows: [3, 7, 14]
+  calendar: true
+params:
+  n_estimators: 400            # fixed: trades off against learning_rate, which is the one that is tuned
+  learning_rate: 0.05
+  num_leaves: 15               # main complexity control (max_depth stays -1)
+  min_child_samples: 20        # minimum rows per leaf
+  subsample: 0.8
+  subsample_freq: 1            # must be > 0, else `subsample` has no effect
+  colsample_bytree: 0.8
+  reg_lambda: 1.0
+  reg_alpha: 0.0
+  min_split_gain: 0.0
+  max_depth: -1
+  select_k: null
+search_space:
+  num_leaves: {type: int, low: 4, high: 64, log: true}
+  min_child_samples: {type: int, low: 5, high: 100, log: true}
+  learning_rate: {type: float, low: 0.01, high: 0.2, log: true}
+  colsample_bytree: {type: float, low: 0.3, high: 1.0}
+  subsample: {type: float, low: 0.5, high: 1.0}
+  reg_lambda: {type: float, low: 1.0e-3, high: 100.0, log: true}
