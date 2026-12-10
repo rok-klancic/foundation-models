@@ -1,0 +1,30 @@
+{
+  "model_params": {
+    "input_size": 60,
+    "hidden_size": 64,
+    "n_head": 4,
+    "dropout": 0.29097295564859826,
+    "n_rnn_layers": 1,
+    "rnn_type": "lstm",
+    "grn_activation": "ELU",
+    "max_steps": 55,
+    "max_steps_cap": 60,
+    "val_check_steps": 10,
+    "early_stop_patience_steps": 2,
+    "optimizer": "adamw",
+    "weight_decay": 0.01,
+    "learning_rate": 0.0015930522616241021,
+    "batch_size": 32,
+    "windows_batch_size": 64,
+    "loss": "mae",
+    "scaler_type": "standard"
+  },
+  "final_steps": 55,
+  "final_steps_source": "tuning_top3_median",
+  "fit_seconds": 38.09,
+  "predict_seconds": 2.23,
+  "n_stations": 2,
+  "n_test_origins": 54,
+  "n_scored": 262,
+  "n_unobserved_dropped": 0
+}

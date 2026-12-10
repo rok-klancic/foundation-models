@@ -1,0 +1,9 @@
+{
+  "model_params": {},
+  "fit_seconds": 0.0,
+  "predict_seconds": 0.01,
+  "n_stations": 2,
+  "n_test_origins": 106,
+  "n_scored": 522,
+  "n_unobserved_dropped": 0
+}

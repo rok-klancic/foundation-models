@@ -1,0 +1,91 @@
+seed: 42
+horizon_max: 5
+split:
+  val_len: 365
+  test_len: 365
+  origin_stride: 7
+metrics:
+- r2
+- mae
+- rmse
+tuning:
+  enabled: false
+  n_trials: 30
+tag: diag_rob200_lr1e-2
+data:
+  name: groundwater
+  target: altitude
+  stations:
+  - 85065
+  - 85064
+  build:
+    table_stations: aquifer_stations
+    table_measurements: aquifer_measurements
+    drop_measurement_columns:
+    - level
+    window:
+      start: '2010-01-01'
+      end: '2017-12-31'
+    min_years_covered: 8
+    zero_is_missing: true
+    max_missing_target_frac: 0.05
+    max_gap_target_days: 7
+    max_missing_weather_frac: 0.05
+model:
+  name: nhits
+  family: deep_learning
+  covariates:
+  - weather_obs
+  - weather_forecast
+  forecast_variables: null
+  history_lead: random
+  lead_feature: true
+  params:
+    input_size: 120
+    n_blocks:
+    - 1
+    - 1
+    - 1
+    mlp_width: 512
+    n_pool_kernel_size:
+    - 2
+    - 2
+    - 1
+    n_freq_downsample:
+    - 4
+    - 2
+    - 1
+    pooling_mode: MaxPool1d
+    interpolation_mode: linear
+    dropout_prob_theta: 0.0
+    activation: ReLU
+    max_steps: 200
+    learning_rate: 1e-2
+    batch_size: 32
+    windows_batch_size: null
+    loss: mae
+    scaler_type: robust
+  search_space:
+    input_size:
+      type: categorical
+      choices:
+      - 60
+      - 120
+      - 240
+    mlp_width:
+      type: categorical
+      choices:
+      - 128
+      - 256
+      - 512
+    learning_rate:
+      type: float
+      low: 0.0001
+      high: 0.005
+      log: true
+    dropout_prob_theta:
+      type: float
+      low: 0.0
+      high: 0.4
+dataset: groundwater
+model_name: nhits

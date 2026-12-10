@@ -1,0 +1,56 @@
+seed: 42
+horizon_max: 5
+split:
+  val_len: 365
+  test_len: 365
+  origin_stride: 7
+metrics:
+- r2
+- mae
+- rmse
+tuning:
+  enabled: false
+  n_trials: 30
+tag: smoke_cov
+data:
+  name: groundwater
+  target: altitude
+  stations:
+  - 85065
+  - 85064
+  build:
+    table_stations: aquifer_stations
+    table_measurements: aquifer_measurements
+    drop_measurement_columns:
+    - level
+    window:
+      start: '2010-01-01'
+      end: '2017-12-31'
+    min_years_covered: 8
+    zero_is_missing: true
+    max_missing_target_frac: 0.05
+    max_gap_target_days: 7
+    max_missing_weather_frac: 0.05
+model:
+  name: timesfm
+  family: foundation
+  covariates:
+  - weather_obs
+  - weather_forecast
+  history_lead: random
+  params:
+    checkpoint: google/timesfm-3.0-pytorch
+    context_length: 512
+    batch_size: 32
+    use_znorm: false
+    device: null
+  search_space:
+    context_length:
+      type: categorical
+      choices:
+      - 128
+      - 256
+      - 512
+      - 1024
+dataset: groundwater
+model_name: timesfm

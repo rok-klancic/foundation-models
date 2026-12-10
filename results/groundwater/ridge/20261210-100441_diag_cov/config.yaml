@@ -1,0 +1,71 @@
+seed: 42
+horizon_max: 5
+split:
+  val_len: 365
+  test_len: 365
+  origin_stride: 7
+metrics:
+- r2
+- mae
+- rmse
+tuning:
+  enabled: false
+  n_trials: 30
+tag: diag_cov
+data:
+  name: groundwater
+  target: altitude
+  stations:
+  - 85065
+  - 85064
+  build:
+    table_stations: aquifer_stations
+    table_measurements: aquifer_measurements
+    drop_measurement_columns:
+    - level
+    window:
+      start: '2010-01-01'
+      end: '2017-12-31'
+    min_years_covered: 8
+    zero_is_missing: true
+    max_missing_target_frac: 0.05
+    max_gap_target_days: 7
+    max_missing_weather_frac: 0.05
+model:
+  name: ridge
+  family: classical
+  covariates:
+  - weather_obs
+  - weather_forecast
+  scope: per_station
+  target_transform: diff
+  features:
+    target_diffs:
+    - 1
+    - 2
+    - 3
+    - 5
+    - 7
+    - 10
+    weather_lags:
+    - 1
+    - 2
+    - 3
+    - 5
+    - 7
+    weather_windows:
+    - 3
+    - 7
+    - 14
+    calendar: true
+  params:
+    alpha: 1.0
+    select_k: null
+  search_space:
+    alpha:
+      type: float
+      low: 0.0001
+      high: 1000.0
+      log: true
+dataset: groundwater
+model_name: ridge

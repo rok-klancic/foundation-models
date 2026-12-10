@@ -13,20 +13,24 @@ params:
   input_size: 120              # look-back window in days
   hidden_size: 64              # must be divisible by n_head
   n_head: 4
-  attn_dropout: 0.0
-  dropout: 0.1
+  dropout: 0.1                 # attn_dropout is tied to dropout (set attn_dropout to override)
   n_rnn_layers: 1
   rnn_type: lstm               # lstm | gru
   grn_activation: ELU
-  max_steps: 1000
+  max_steps: 1000             # steps when training WITHOUT validation rows (the final refit; the runner sets it to the stopping step found with validation)
+  max_steps_cap: 1500         # step cap when training WITH validation rows (early stopping)
+  val_check_steps: 25         # validation check every N steps
+  early_stop_patience_steps: 5  # stop after N checks without improvement; the best weights are kept
+  optimizer: adamw            # adamw | adam
+  weight_decay: 0.01          # AdamW only
   learning_rate: 1.0e-3
   batch_size: 32
   windows_batch_size: 256      # training windows per step; neuralforecast's default 1024 OOMs an 8 GB GPU with all covariates
   loss: mae                   # mae | mse | huber
-  scaler_type: standard
+  scaler_type: robust
 search_space:
   input_size: {type: categorical, choices: [60, 120, 240]}
-  hidden_size: {type: categorical, choices: [32, 64, 128]}
-  n_head: {type: categorical, choices: [1, 2, 4]}
-  learning_rate: {type: float, low: 1.0e-4, high: 5.0e-3, log: true}
-  dropout: {type: float, low: 0.0, high: 0.4}
+  learning_rate: {type: float, low: 1.0e-4, high: 1.0e-2, log: true}
+  scaler_type: {type: categorical, choices: [standard, robust]}
+  hidden_size: {type: categorical, choices: [64, 128, 256]}
+  dropout: {type: float, low: 0.0, high: 0.3}

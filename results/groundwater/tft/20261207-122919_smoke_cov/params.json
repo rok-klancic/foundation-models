@@ -1,0 +1,24 @@
+{
+  "model_params": {
+    "input_size": 120,
+    "hidden_size": 64,
+    "n_head": 4,
+    "attn_dropout": 0.0,
+    "dropout": 0.1,
+    "n_rnn_layers": 1,
+    "rnn_type": "lstm",
+    "grn_activation": "ELU",
+    "max_steps": 1000,
+    "learning_rate": 0.001,
+    "batch_size": 32,
+    "windows_batch_size": 256,
+    "loss": "mae",
+    "scaler_type": "standard"
+  },
+  "fit_seconds": 2510.53,
+  "predict_seconds": 15.75,
+  "n_stations": 2,
+  "n_test_origins": 106,
+  "n_scored": 522,
+  "n_unobserved_dropped": 0
+}

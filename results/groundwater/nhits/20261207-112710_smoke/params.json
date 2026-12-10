@@ -1,0 +1,37 @@
+{
+  "model_params": {
+    "input_size": 120,
+    "n_blocks": [
+      1,
+      1,
+      1
+    ],
+    "mlp_width": 512,
+    "n_pool_kernel_size": [
+      2,
+      2,
+      1
+    ],
+    "n_freq_downsample": [
+      4,
+      2,
+      1
+    ],
+    "pooling_mode": "MaxPool1d",
+    "interpolation_mode": "linear",
+    "dropout_prob_theta": 0.0,
+    "activation": "ReLU",
+    "max_steps": 1000,
+    "learning_rate": 0.001,
+    "batch_size": 32,
+    "windows_batch_size": null,
+    "loss": "mae",
+    "scaler_type": "standard"
+  },
+  "fit_seconds": 76.29,
+  "predict_seconds": 3.23,
+  "n_stations": 2,
+  "n_test_origins": 106,
+  "n_scored": 522,
+  "n_unobserved_dropped": 0
+}

@@ -1,0 +1,12 @@
+{
+  "model_params": {
+    "alpha": 1.0,
+    "select_k": null
+  },
+  "fit_seconds": 1.28,
+  "predict_seconds": 0.24,
+  "n_stations": 2,
+  "n_test_origins": 106,
+  "n_scored": 522,
+  "n_unobserved_dropped": 0
+}

@@ -3,7 +3,9 @@
 Contract
 --------
 * ``fit(data)`` receives a long frame ``unique_id, ds, y, <covariates>`` with all rows the model
-  may learn from (the runner never includes validation/test targets). Zero-shot models do nothing.
+  may learn from (the runner never includes test targets). Zero-shot models do nothing.
+  Models with ``early_stopping = True`` also accept ``fit(data, val_size=n)``: the last ``n`` rows of every
+  series are then not trained on but used to decide when to stop (and which weights to keep).
 * ``predict(history, origins)`` receives the full long frame and a frame ``unique_id, cutoff`` of
   forecast origins. For an origin ``t`` the model may use rows with ``ds <= t`` (target and observed
   weather) and the weather *forecasts* stored in the row of day ``t`` -- nothing else. It returns a
@@ -22,6 +24,8 @@ import pandas as pd
 class BaseForecaster(ABC):
     #: model config section to read ``params`` from, e.g. ``configs/models/ridge.yaml``
     name: str = "base"
+    #: whether ``fit`` can early-stop on the last ``val_size`` rows (see ``neural.py``)
+    early_stopping: bool = False
 
     def __init__(
         self,
@@ -39,8 +43,10 @@ class BaseForecaster(ABC):
         self.seed = seed
 
     # ------------------------------------------------------------------ interface
-    def fit(self, data: pd.DataFrame) -> BaseForecaster:  # noqa: B027  (optional hook)
-        """Learn from ``data``. Default: nothing to learn (zero-shot / rule-based models)."""
+    def fit(self, data: pd.DataFrame, val_size: int = 0) -> BaseForecaster:  # noqa: B027  (optional hook)
+        """Learn from ``data``. Default: nothing to learn (zero-shot / rule-based models).
+
+        ``val_size`` is only used by models with ``early_stopping = True``; the others ignore it."""
         return self
 
     @abstractmethod

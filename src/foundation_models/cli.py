@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import sys
+from pathlib import Path
+
+from foundation_models.paths import RESULTS_DIR
 
 
 def data_main(argv: list[str] | None = None) -> None:
@@ -36,6 +40,10 @@ def run_main(argv: list[str] | None = None) -> None:
     parser.add_argument("--tune", action="store_true", help="hyper-parameter search on the validation window")
     parser.add_argument("--tag", default="", help="suffix for the run folder name")
     parser.add_argument(
+        "--results-root", type=Path, default=RESULTS_DIR,
+        help="where run folders are written (default: results/)",
+    )
+    parser.add_argument(
         "--set", dest="overrides", nargs="*", default=[], metavar="KEY=VALUE",
         help="config overrides, e.g. model.covariates=[weather_obs] split.test_len=180",
     )
@@ -48,7 +56,48 @@ def run_main(argv: list[str] | None = None) -> None:
         overrides.append("tuning.enabled=true")
     if args.tag:
         overrides.append(f"tag={args.tag}")
-    run_experiment(args.data, args.model, overrides)
+    run_experiment(args.data, args.model, overrides, results_root=args.results_root)
+
+
+def compare_main(argv: list[str] | None = None) -> None:
+    """``fm-compare [--stride 7] [--datasets ...] [--models ...] [--covariates ...] [--dry-run]``
+
+    Runs every (dataset, model, covariate set) as an ``fm-run`` subprocess with the current YAML configs,
+    skipping runs that are already finished (same config), and logs each run to its own file.
+    """
+    from foundation_models.compare import COVARIATE_SETS, DATASETS, MODELS, plan_runs, run_campaign
+
+    parser = argparse.ArgumentParser(
+        prog="fm-compare", description="Run the full model comparison (resumable; one log per run)."
+    )
+    parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=DATASETS)
+    parser.add_argument("--models", nargs="+", choices=MODELS, default=MODELS)
+    parser.add_argument(
+        "--covariates", nargs="+", choices=list(COVARIATE_SETS), default=list(COVARIATE_SETS),
+        help="covariate sets: none | obs (weather_obs) | obs_fc (weather_obs + weather_forecast); naive only runs 'none'",
+    )
+    parser.add_argument("--stations", nargs="+", help="station ids (default: all stations)")
+    parser.add_argument("--stride", type=int, default=1, help="split.origin_stride, the same for every model (default 1)")
+    parser.add_argument("--tune", action="store_true", help="hyper-parameter search on the validation window (slow)")
+    parser.add_argument("--campaign", default="cmp", help="name; part of the run tags and of the log folder")
+    parser.add_argument("--results-root", type=Path, default=RESULTS_DIR)
+    parser.add_argument(
+        "--set", dest="overrides", nargs="*", default=[], metavar="KEY=VALUE",
+        help="extra config overrides applied to every run, e.g. split.test_len=180 (changes every run's config, "
+        "so already finished runs are redone; to change one model, edit its configs/models/<model>.yaml)",
+    )
+    parser.add_argument("--force", action="store_true", help="re-run runs that are already finished")
+    parser.add_argument("--stop-on-error", action="store_true", help="stop at the first failed run")
+    parser.add_argument("--dry-run", action="store_true", help="only print the runs and their commands")
+    args = parser.parse_args(argv)
+
+    specs = plan_runs(args.datasets, args.models, args.covariates, args.stride, args.tune, args.campaign)
+    rows = run_campaign(
+        specs, args.results_root, args.stride, args.stations, args.tune, args.campaign, list(args.overrides),
+        force=args.force, stop_on_error=args.stop_on_error, dry_run=args.dry_run,
+    )
+    if any(r["status"] == "interrupted" or r["status"].startswith("failed") for r in rows):
+        sys.exit(1)
 
 
 def report_main(argv: list[str] | None = None) -> None:

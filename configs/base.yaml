@@ -16,11 +16,13 @@ split:
 
 metrics: [r2, mae, rmse]
 
-# Hyper-parameter tuning (optuna, maximises mean validation R2 over horizons).
+# Hyper-parameter tuning (optuna, minimises the mean validation MAE over stations and horizons).
 # The search space lives in the model config under `search_space`.
 tuning:
   enabled: false
-  n_trials: 30
+  n_trials: 15
+  pruner_startup_trials: 5   # median pruner (early-stopping models only): trials that are never pruned ...
+  pruner_warmup_steps: 100   # ... and training steps before a trial can be pruned
 
 # Where run folders are written: results/<dataset>/<model>/<timestamp>_<tag>/
 tag: ""

@@ -13,20 +13,26 @@ params:
   input_size: 120              # look-back window in days
   n_blocks: [1, 1, 1]          # one entry per stack
   mlp_width: 512               # units of the two hidden layers in every block
-  n_pool_kernel_size: [2, 2, 1]
-  n_freq_downsample: [4, 2, 1]
+  n_pool_kernel_size: [2, 2, 1]   # ignored when `preset` is set
+  n_freq_downsample: [4, 2, 1]    # ignored when `preset` is set
+  preset: p221_f421            # named (pool, downsample) pair, see NHITS_PRESETS in models/neural.py
   pooling_mode: MaxPool1d      # MaxPool1d | AvgPool1d
   interpolation_mode: linear   # linear | nearest | cubic
   dropout_prob_theta: 0.0
   activation: ReLU
-  max_steps: 1000
+  max_steps: 1000             # steps when training WITHOUT validation rows (the final refit; the runner sets it to the stopping step found with validation)
+  max_steps_cap: 1500         # step cap when training WITH validation rows (early stopping)
+  val_check_steps: 25         # validation check every N steps
+  early_stop_patience_steps: 5  # stop after N checks without improvement; the best weights are kept
+  optimizer: adamw            # adamw | adam
+  weight_decay: 0.01          # AdamW only
   learning_rate: 1.0e-3
   batch_size: 32
   windows_batch_size: null     # training windows per step; null = neuralforecast default (1024)
   loss: mae                   # mae | mse | huber
-  scaler_type: standard
+  scaler_type: robust
 search_space:
   input_size: {type: categorical, choices: [60, 120, 240]}
-  mlp_width: {type: categorical, choices: [128, 256, 512]}
-  learning_rate: {type: float, low: 1.0e-4, high: 5.0e-3, log: true}
-  dropout_prob_theta: {type: float, low: 0.0, high: 0.4}
+  learning_rate: {type: float, low: 1.0e-4, high: 1.0e-2, log: true}
+  scaler_type: {type: categorical, choices: [standard, robust]}
+  preset: {type: categorical, choices: [p221_f421, p111_f111, p222_f221, p444_f421, p841_f421, p1681_f441]}

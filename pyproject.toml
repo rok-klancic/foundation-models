@@ -32,6 +32,7 @@ dev = ["pytest", "ruff", "ipykernel", "nbstripout"]
 [project.scripts]
 fm-data = "foundation_models.cli:data_main"
 fm-run = "foundation_models.cli:run_main"
+fm-compare = "foundation_models.cli:compare_main"
 fm-report = "foundation_models.cli:report_main"
 
 [build-system]

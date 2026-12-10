@@ -32,8 +32,21 @@ from foundation_models.models.windows import forecast_variables, lagged_lead_for
 _LOSSES = {"mae": "MAE", "mse": "MSE", "huber": "HuberLoss"}
 LEAD_FEATURE = "fc_lead"
 
+# N-HiTS (n_pool_kernel_size, n_freq_downsample) pairs, rescaled for a 5-day horizon: a stack outputs
+# max(h // downsample, 1) coefficients, so only downsample values 1, 2 and >= 3 differ. Used as one categorical choice.
+NHITS_PRESETS: dict[str, tuple[list[int], list[int]]] = {
+    "p221_f421": ([2, 2, 1], [4, 2, 1]),
+    "p111_f111": ([1, 1, 1], [1, 1, 1]),
+    "p222_f221": ([2, 2, 2], [2, 2, 1]),
+    "p444_f421": ([4, 4, 4], [4, 2, 1]),
+    "p841_f421": ([8, 4, 1], [4, 2, 1]),
+    "p1681_f441": ([16, 8, 1], [4, 4, 1]),
+}
+
 
 class NeuralForecaster(BaseForecaster):
+    early_stopping = True
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.hist_vars: list[str] = list(self.covariates.get("weather_obs", []))
@@ -52,6 +65,13 @@ class NeuralForecaster(BaseForecaster):
         self.lead_feature = want_lead_feature and bool(self.futr_vars)
         self.input_size = int(self.params.get("input_size", 120))
         self._nf = None
+        self._val_size = 0
+        self.extra_callbacks: list[Any] = []  # e.g. the Optuna pruning callback, added by tuning
+        self._best_weights = None
+        # filled by fit(val_size > 0): global steps of the best / last validation check, and the best loss (MAE)
+        self.best_step: int | None = None
+        self.stopped_step: int | None = None
+        self.best_val_loss: float | None = None
 
     # ------------------------------------------------------------------ to implement
     def _make_model(self) -> Any:
@@ -64,6 +84,33 @@ class NeuralForecaster(BaseForecaster):
         losses = importlib.import_module("neuralforecast.losses.pytorch")
         return getattr(losses, _LOSSES[self.params.get("loss", "mae")])()
 
+    def _optimizer_kwargs(self) -> dict[str, Any]:
+        kind = str(self.params.get("optimizer", "adamw")).lower()
+        if kind == "adam":  # neuralforecast's default
+            return {}
+        if kind != "adamw":
+            raise ValueError(f"Unknown optimizer {kind!r} (use 'adamw' or 'adam')")
+        import torch
+
+        return {"optimizer": torch.optim.AdamW, "optimizer_kwargs": {"weight_decay": float(self.params.get("weight_decay", 0.01))}}
+
+    def _training_kwargs(self) -> dict[str, Any]:
+        """Training length. With validation rows: up to ``max_steps_cap`` steps, a validation check every
+        ``val_check_steps``, stop after ``early_stop_patience_steps`` checks without improvement and keep the
+        best weights. Without: exactly ``max_steps`` steps."""
+        p = self.params
+        if self._val_size <= 0:
+            return {"max_steps": int(p.get("max_steps", 500))}
+        from foundation_models.models.train_callbacks import BestWeights
+
+        self._best_weights = BestWeights()
+        return {
+            "max_steps": int(p.get("max_steps_cap", 1500)),
+            "val_check_steps": int(p.get("val_check_steps", 25)),
+            "early_stop_patience_steps": int(p.get("early_stop_patience_steps", 5)),
+            "callbacks": [self._best_weights, *self.extra_callbacks],
+        }
+
     def _common_kwargs(self) -> dict[str, Any]:
         p = self.params
         kwargs = {
@@ -71,7 +118,8 @@ class NeuralForecaster(BaseForecaster):
             "input_size": self.input_size,
             "hist_exog_list": self.hist_vars or None,
             "futr_exog_list": (self.futr_vars + ([LEAD_FEATURE] if self.lead_feature else [])) or None,
-            "max_steps": int(p.get("max_steps", 500)),
+            **self._training_kwargs(),
+            **self._optimizer_kwargs(),
             "learning_rate": float(p.get("learning_rate", 1e-3)),
             "batch_size": int(p.get("batch_size", 32)),
             "scaler_type": p.get("scaler_type", "standard"),
@@ -105,13 +153,27 @@ class NeuralForecaster(BaseForecaster):
         return pd.concat(parts, axis=1)
 
     # ------------------------------------------------------------------ interface
-    def fit(self, data: pd.DataFrame) -> NeuralForecaster:
+    def fit(self, data: pd.DataFrame, val_size: int = 0) -> NeuralForecaster:
+        """Train on ``data``. ``val_size > 0`` holds out the last ``val_size`` rows of every series (they are
+        not trained on) and early-stops on the forecast error over them, keeping the best weights."""
         from neuralforecast import NeuralForecast
 
+        self._val_size = int(val_size)
         frame = self._frame(data)
         self._nf = NeuralForecast(models=[self._make_model()], freq="D")
-        self._nf.fit(df=frame, val_size=0)
+        self._nf.fit(df=frame, val_size=self._val_size)
+        if self._val_size > 0 and self._best_weights is not None:
+            cb = self._best_weights
+            self.best_step, self.stopped_step = cb.best_step, cb.last_step
+            self.best_val_loss = None if cb.best_step is None else cb.best_loss
         return self
+
+    def get_params(self) -> dict[str, Any]:
+        params = super().get_params()
+        for key in ("best_step", "stopped_step", "best_val_loss"):
+            if getattr(self, key) is not None:
+                params[key] = getattr(self, key)
+        return params
 
     def predict(self, history: pd.DataFrame, origins: pd.DataFrame) -> pd.DataFrame:
         if self._nf is None:
@@ -156,13 +218,20 @@ class NHITSForecaster(NeuralForecaster):
         n_blocks = [int(b) for b in p.get("n_blocks", [1, 1, 1])]
         n_stacks = len(n_blocks)
         width = int(p.get("mlp_width", 512))
+        pool, downsample = p.get("n_pool_kernel_size", [2, 2, 1]), p.get("n_freq_downsample", [4, 2, 1])
+        if p.get("preset") is not None:  # one named (pool, downsample) pair; overrides the two lists
+            if p["preset"] not in NHITS_PRESETS:
+                raise ValueError(f"Unknown N-HiTS preset {p['preset']!r}; choose from {sorted(NHITS_PRESETS)}")
+            pool, downsample = NHITS_PRESETS[p["preset"]]
+        if not len(pool) == len(downsample) == n_stacks:
+            raise ValueError(f"n_blocks, n_pool_kernel_size and n_freq_downsample need the same length ({n_stacks})")
         return NHITS(
             **self._common_kwargs(),
             stack_types=n_stacks * ["identity"],
             n_blocks=n_blocks,
             mlp_units=n_stacks * [[width, width]],
-            n_pool_kernel_size=[int(k) for k in p.get("n_pool_kernel_size", [2, 2, 1])],
-            n_freq_downsample=[int(k) for k in p.get("n_freq_downsample", [4, 2, 1])],
+            n_pool_kernel_size=[int(k) for k in pool],
+            n_freq_downsample=[int(k) for k in downsample],
             pooling_mode=p.get("pooling_mode", "MaxPool1d"),
             interpolation_mode=p.get("interpolation_mode", "linear"),
             dropout_prob_theta=float(p.get("dropout_prob_theta", 0.0)),
@@ -177,12 +246,14 @@ class TFTForecaster(NeuralForecaster):
         from neuralforecast.models import TFT
 
         p = self.params
+        dropout = float(p.get("dropout", 0.1))
+        attn_dropout = p.get("attn_dropout")  # tied to `dropout` unless given explicitly
         return TFT(
             **self._common_kwargs(),
             hidden_size=int(p.get("hidden_size", 64)),
             n_head=int(p.get("n_head", 4)),
-            attn_dropout=float(p.get("attn_dropout", 0.0)),
-            dropout=float(p.get("dropout", 0.1)),
+            attn_dropout=dropout if attn_dropout is None else float(attn_dropout),
+            dropout=dropout,
             n_rnn_layers=int(p.get("n_rnn_layers", 1)),
             rnn_type=p.get("rnn_type", "lstm"),
             grn_activation=p.get("grn_activation", "ELU"),

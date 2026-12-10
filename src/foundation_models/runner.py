@@ -43,12 +43,27 @@ def run_experiment(
     print(f"[{dataset}/{model}] {n_stations} stations, covariates={list(covariates)}")
 
     start = time.time()
+    steps_info: dict = {}
     if cfg["tuning"]["enabled"]:
-        best = tune(model_cls, cfg, df, protocol, covariates)
+        best, steps_info = tune(model_cls, cfg, df, protocol, covariates)
         cfg = copy.deepcopy(cfg)
         cfg["model"]["params"] = {**cfg["model"].get("params", {}), **best}
 
-    forecaster = model_cls(cfg["model"], cfg["horizon_max"], covariates, cfg["seed"])
+    # Models that early-stop are refitted on train + validation for a fixed number of steps: the median
+    # stopping step of the best tuning trials, or (untuned) the stopping step of one early-stopped fit that
+    # holds the validation window out. The step count goes to the model only, not into the saved config.
+    model_cfg = copy.deepcopy(cfg["model"])
+    if getattr(model_cls, "early_stopping", False):
+        if not steps_info.get("final_steps"):
+            probe = model_cls(model_cfg, cfg["horizon_max"], covariates, cfg["seed"])
+            probe.fit(protocol.train_val, val_size=cfg["split"]["val_len"])
+            if not probe.best_step:
+                raise RuntimeError("Early stopping found no finite validation loss; the model diverged (check lr/scaler)")
+            steps_info = {"final_steps": int(probe.best_step), "source": "early_stop_fit"}
+        model_cfg["params"] = {**model_cfg.get("params", {}), "max_steps": int(steps_info["final_steps"])}
+        print(f"[{dataset}/{model}] refit on train+val for {steps_info['final_steps']} steps ({steps_info['source']})")
+
+    forecaster = model_cls(model_cfg, cfg["horizon_max"], covariates, cfg["seed"])
     forecaster.fit(protocol.train_val)
     fit_seconds = time.time() - start
 
@@ -71,6 +86,7 @@ def run_experiment(
         run_dir = new_run_dir(dataset, model, cfg.get("tag", ""), results_root)
         params = {
             "model_params": forecaster.get_params(),
+            **({"final_steps": steps_info["final_steps"], "final_steps_source": steps_info["source"]} if steps_info else {}),
             "fit_seconds": round(fit_seconds, 2),
             "predict_seconds": round(predict_seconds, 2),
             "n_stations": int(n_stations),

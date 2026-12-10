@@ -22,6 +22,7 @@ uv sync --all-extras                       # one environment for all six models 
 uv run fm-data build --dataset all         # raw SQLite/CSV -> data/processed/<dataset>.parquet
 uv run fm-run --data groundwater --model ridge --stations 85065 85064
 uv run fm-run --data surface_water --model chronos2 --set "model.covariates=[weather_obs,weather_forecast]"
+uv run fm-compare --stride 7               # the whole comparison: every model x dataset x covariate set (resumable)
 uv run fm-report                           # results/ -> reports/tables + reports/figures
 uv run pytest                              # fast tests;  pytest -m slow  also downloads FM weights
 ```
@@ -147,7 +148,56 @@ Old behaviour: `--set model.history_lead=1 model.lead_feature=false` (neural), `
 `fm-run` writes `results/<dataset>/<model>/<timestamp>[_tag]/`: `config.yaml` (merged config used),
 `params.json` (model parameters, timings), `metrics.csv` (per station × horizon), `summary.csv`,
 `predictions.parquet` (git-ignored). `fm-report` aggregates the latest run of each configuration.
-Use `--tune` for an optuna search on the validation window (search space in the model config).
+Use `--tune` for an optuna search on the validation window (search space in the model config, 15 trials). Trials
+are scored by the mean validation **MAE** (minimised).
+
+### Training N-HiTS / TFT: early stopping, tuning and the final refit
+
+- **Early stopping on the validation window.** With validation rows (`fit(..., val_size=val_len)`) the last
+  `val_len` days of every station are not trained on; every `val_check_steps` (25) steps the forecast MAE over them
+  is computed, training stops after `early_stop_patience_steps` (5) checks without improvement (cap
+  `max_steps_cap`, 1500) and the best weights are kept.
+- **Tuning.** Every trial trains this way and is scored on the same validation window; the validation MAE is
+  reported to optuna after every check, so a `MedianPruner` (5 startup trials, 100 warm-up steps) stops hopeless
+  trials. The searched parameters are `input_size`, `learning_rate` (1e-4..1e-2, log), `scaler_type`, plus the
+  N-HiTS `preset` (a named `(n_pool_kernel_size, n_freq_downsample)` pair, `NHITS_PRESETS`) or TFT `hidden_size`
+  and `dropout` (`attn_dropout` is tied to `dropout`). Optimizer: AdamW (`weight_decay` 0.01), loss `mae`.
+- **Final refit.** The model is refitted on train + validation for a fixed number of steps: the median stopping
+  step of the 3 best trials (tuned runs) or the stopping step of one early-stopped fit (untuned runs). It is
+  recorded in `params.json` (`final_steps`, `final_steps_source`).
+- The validation window therefore both stops training and selects hyper-parameters, so the validation score is
+  slightly optimistic; the test window is never used.
+
+## Full comparison (`fm-compare`)
+
+`fm-compare` runs the whole study as a series of `fm-run` calls: 2 datasets x (naive + 6 models x 3 covariate sets)
+= 38 runs, cheap models first. The covariate sets are `none`, `obs` (`weather_obs`) and `obs_fc` (`weather_obs` +
+`weather_forecast`); `naive` only runs with `none`.
+
+```bash
+uv run fm-compare --dry-run --stride 7                       # list the runs and their commands, run nothing
+uv run fm-compare --stride 7                                 # run everything
+uv run fm-compare --models tft --datasets groundwater        # a subset (also --covariates, --stations)
+uv run fm-report                                             # tables + figures from the finished runs
+```
+
+- **Same configs as `fm-run`.** Every run uses the YAMLs in `configs/`; the driver only adds `model.covariates`,
+  `split.origin_stride`, a tag (`cmp_s<stride>_<covariate set>`) and the options you pass. `--stride` is the same for
+  every model (the comparison needs that); `--set key=value` is added to every run.
+- **Resumable.** A run is finished if its folder has `summary.csv` and `metrics.csv` and its saved `config.yaml`
+  equals the config it would get now. After a crash or Ctrl-C re-run the same command: only missing runs are done.
+  Edit a model YAML and only that model's runs are redone; a global `--set` changes every run's config, so everything
+  is redone. `--force` redoes finished runs too.
+- **Robust.** A failing run (e.g. out of GPU memory) is logged and the next one starts (`--stop-on-error` to stop).
+  The exit code is 1 if any run failed.
+- **Logs.** `results/_logs/<campaign>/<dataset>_<model>_<covariates>.log` (one per run, with the traceback of a failure)
+  and `status.csv` (status, minutes, mean R2 per run). Use `--campaign <name>` to keep separate campaigns apart.
+- **On another machine:** `data/` is not tracked, so copy `data/processed/*.parquet` (or run `fm-data build`); the
+  TimesFM / Chronos-2 weights are downloaded on first use.
+- **Cost** (RTX 3070 laptop, 8 GB; groundwater, untuned): TFT with `obs_fc` trains about 40 min per run whatever the
+  number of stations, `obs` about 13 min; N-HiTS 1-2 min. TimesFM / Chronos-2 with `obs_fc` take about 0.5 / 0.36 s per
+  forecast origin (so a run at stride 1 takes hours), with `none` 0.06 / 0.01 s; raising their batch size does not
+  help. `--tune` multiplies the cost of every run by about the number of trials (15).
 
 ## Notes
 

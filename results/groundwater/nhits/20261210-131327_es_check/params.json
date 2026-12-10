@@ -1,0 +1,45 @@
+{
+  "model_params": {
+    "input_size": 120,
+    "n_blocks": [
+      1,
+      1,
+      1
+    ],
+    "mlp_width": 512,
+    "n_pool_kernel_size": [
+      2,
+      2,
+      1
+    ],
+    "n_freq_downsample": [
+      4,
+      2,
+      1
+    ],
+    "preset": "p221_f421",
+    "pooling_mode": "MaxPool1d",
+    "interpolation_mode": "linear",
+    "dropout_prob_theta": 0.0,
+    "activation": "ReLU",
+    "max_steps": 725,
+    "max_steps_cap": 1500,
+    "val_check_steps": 25,
+    "early_stop_patience_steps": 5,
+    "optimizer": "adamw",
+    "weight_decay": 0.01,
+    "learning_rate": 0.001,
+    "batch_size": 32,
+    "windows_batch_size": null,
+    "loss": "mae",
+    "scaler_type": "robust"
+  },
+  "final_steps": 725,
+  "final_steps_source": "early_stop_fit",
+  "fit_seconds": 162.32,
+  "predict_seconds": 6.76,
+  "n_stations": 2,
+  "n_test_origins": 106,
+  "n_scored": 522,
+  "n_unobserved_dropped": 0
+}

@@ -50,7 +50,7 @@ class TabularForecaster(BaseForecaster):
             return {"__global__": np.ones(len(df), dtype=bool)}
         return {uid: (df["unique_id"] == uid).to_numpy() for uid in df["unique_id"].unique()}
 
-    def fit(self, data: pd.DataFrame) -> TabularForecaster:
+    def fit(self, data: pd.DataFrame, val_size: int = 0) -> TabularForecaster:
         data = data.sort_values(["unique_id", "ds"]).reset_index(drop=True)
         X = build_features(data, self.covariates, self.feature_spec)
         targets = horizon_targets(data, self.horizon_max, self.transform)

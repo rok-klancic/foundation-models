@@ -1,0 +1,14 @@
+{
+  "model_params": {
+    "checkpoint": "amazon/chronos-2",
+    "context_length": 512,
+    "batch_size": 64,
+    "device": null
+  },
+  "fit_seconds": 0.0,
+  "predict_seconds": 57.57,
+  "n_stations": 2,
+  "n_test_origins": 106,
+  "n_scored": 522,
+  "n_unobserved_dropped": 0
+}

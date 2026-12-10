@@ -105,3 +105,70 @@ def test_timesfm_smoke(groups, frame, cfg, covariates):
                                {g: covariates[g] for g in groups}, 0)
     origins = _few_origins(p)
     _check(model.predict(frame, origins), origins)
+
+
+# ---------------------------------------------------------------------------------- early stopping / tuning
+_ES_PARAMS = {"input_size": 32, "batch_size": 4, "max_steps_cap": 60, "val_check_steps": 10, "early_stop_patience_steps": 2}
+
+
+@pytest.mark.parametrize("cls_name,model_cfg", [
+    ("NHITSForecaster", {"params": {**_ES_PARAMS, "mlp_width": 16}}),
+    ("TFTForecaster", {"params": {**_ES_PARAMS, "hidden_size": 16, "n_head": 2}}),
+])
+def test_neural_early_stopping_keeps_best_weights(cls_name, model_cfg, frame, cfg, covariates):
+    p = build_protocol(frame, cfg)
+    model = _neural_model(cls_name, model_cfg, ["weather_obs", "weather_forecast"], covariates)
+    model.fit(p.train_val, val_size=cfg["split"]["val_len"])
+    assert model.best_step is not None and 0 < model.best_step <= model.stopped_step <= 60
+    assert model.best_step % 10 == 0 and np.isfinite(model.best_val_loss)
+    assert {"best_step", "stopped_step", "best_val_loss"} <= set(model.get_params())
+    origins = _few_origins(p)
+    _check(model.predict(frame, origins), origins)
+    # without validation rows there is nothing to stop on: no early-stopping attributes
+    plain = _neural_model(cls_name, model_cfg, ["weather_obs"], covariates).fit(p.train_val)
+    assert plain.best_step is None and "best_step" not in plain.get_params()
+
+
+def test_nhits_preset_and_tft_attn_dropout_tie(covariates):
+    from foundation_models.models.neural import NHITS_PRESETS
+
+    for name, (pool, down) in NHITS_PRESETS.items():
+        assert len(pool) == len(down) == 3 and max(pool) <= 16, name
+    model = _neural_model("NHITSForecaster", {"params": {"mlp_width": 16, "preset": "p841_f421"}}, [], covariates)._make_model()
+    assert list(model.hparams.n_pool_kernel_size) == [8, 4, 1] and list(model.hparams.n_freq_downsample) == [4, 2, 1]
+    with pytest.raises(ValueError, match="preset"):
+        _neural_model("NHITSForecaster", {"params": {"preset": "nope"}}, [], covariates)._make_model()
+
+    tft = _neural_model("TFTForecaster", {"params": {"hidden_size": 16, "n_head": 2, "dropout": 0.2}}, [], covariates)._make_model()
+    assert tft.hparams.dropout == tft.hparams.attn_dropout == 0.2
+    tft = _neural_model("TFTForecaster", {"params": {"hidden_size": 16, "n_head": 2, "dropout": 0.2, "attn_dropout": 0.0}}, [], covariates)._make_model()
+    assert tft.hparams.attn_dropout == 0.0
+
+
+def test_neural_optimizer_choice(covariates):
+    import torch
+
+    cls = lambda params: _neural_model("NHITSForecaster", {"params": params}, [], covariates)  # noqa: E731
+    kw = cls({"weight_decay": 0.05})._common_kwargs()
+    assert kw["optimizer"] is torch.optim.AdamW and kw["optimizer_kwargs"] == {"weight_decay": 0.05}
+    assert "optimizer" not in cls({"optimizer": "adam"})._common_kwargs()
+    with pytest.raises(ValueError, match="optimizer"):
+        cls({"optimizer": "sgd"})._common_kwargs()
+
+
+def test_tune_neural_returns_final_steps(frame, cfg, covariates):
+    """A tiny N-HiTS search: trials early-stop on the validation window, the median stopping step comes back."""
+    from foundation_models.tuning import tune
+
+    cfg = {**cfg, "tuning": {"enabled": True, "n_trials": 3}}
+    cfg["model"] = {
+        "params": {**_ES_PARAMS, "mlp_width": 16},
+        "search_space": {"learning_rate": {"type": "float", "low": 1e-3, "high": 1e-2, "log": True}},
+    }
+    cfg["split"] = {**cfg["split"], "origin_stride": 7}
+    from foundation_models.models.neural import NHITSForecaster
+
+    p = build_protocol(frame, cfg)
+    best, info = tune(NHITSForecaster, cfg, frame, p, {"weather_obs": covariates["weather_obs"]})
+    assert "learning_rate" in best
+    assert info["source"] == "tuning_top3_median" and 0 < info["final_steps"] <= 60

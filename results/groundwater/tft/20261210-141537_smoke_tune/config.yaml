@@ -1,0 +1,86 @@
+seed: 42
+horizon_max: 5
+split:
+  val_len: 365
+  test_len: 365
+  origin_stride: 14
+metrics:
+- r2
+- mae
+- rmse
+tuning:
+  enabled: true
+  n_trials: 3
+  pruner_startup_trials: 1
+  pruner_warmup_steps: 0
+tag: smoke_tune
+data:
+  name: groundwater
+  target: altitude
+  stations:
+  - 85065
+  - 85064
+  build:
+    table_stations: aquifer_stations
+    table_measurements: aquifer_measurements
+    drop_measurement_columns:
+    - level
+    window:
+      start: '2010-01-01'
+      end: '2017-12-31'
+    min_years_covered: 8
+    zero_is_missing: true
+    max_missing_target_frac: 0.05
+    max_gap_target_days: 7
+    max_missing_weather_frac: 0.05
+model:
+  name: tft
+  family: deep_learning
+  covariates: []
+  forecast_variables: null
+  history_lead: random
+  lead_feature: true
+  params:
+    input_size: 60
+    hidden_size: 64
+    n_head: 4
+    dropout: 0.29097295564859826
+    n_rnn_layers: 1
+    rnn_type: lstm
+    grn_activation: ELU
+    max_steps: 1000
+    max_steps_cap: 60
+    val_check_steps: 10
+    early_stop_patience_steps: 2
+    optimizer: adamw
+    weight_decay: 0.01
+    learning_rate: 0.0015930522616241021
+    batch_size: 32
+    windows_batch_size: 64
+    loss: mae
+    scaler_type: standard
+  search_space:
+    input_size:
+      type: categorical
+      choices:
+      - 60
+    learning_rate:
+      type: float
+      low: 0.0001
+      high: 0.01
+      log: true
+    scaler_type:
+      type: categorical
+      choices:
+      - standard
+      - robust
+    hidden_size:
+      type: categorical
+      choices:
+      - 64
+    dropout:
+      type: float
+      low: 0.0
+      high: 0.3
+dataset: groundwater
+model_name: tft
