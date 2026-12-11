@@ -113,6 +113,7 @@ def run_experiment(
             "fit_seconds": round(fit_seconds, 2),
             "predict_seconds": round(predict_seconds, 2),
             "n_stations": int(n_stations),
+            "n_val_origins": int(len(protocol.val_origins)),
             "n_test_origins": int(len(protocol.test_origins)),
             "n_scored": int(len(scored)),
             "n_unobserved_dropped": int(n_unobserved_dropped),

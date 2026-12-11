@@ -81,6 +81,11 @@ def compare_main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--stations", nargs="+", help="station ids (default: all stations)")
     parser.add_argument("--stride", type=int, default=1, help="split.origin_stride, the same for every model (default 1)")
+    parser.add_argument(
+        "--val-stride", type=int, default=None,
+        help="split.val_origin_stride: stride of the validation origins that score tuning trials "
+        "(default: same as --stride); e.g. --stride 1 --val-stride 7 tunes on every 7th origin, tests on every day",
+    )
     parser.add_argument("--tune", action="store_true", help="hyper-parameter search on the validation window (slow)")
     parser.add_argument(
         "--feature-selection", action="store_true",
@@ -100,12 +105,12 @@ def compare_main(argv: list[str] | None = None) -> None:
 
     specs = plan_runs(
         args.datasets, args.models, args.covariates, args.stride, args.tune, args.campaign,
-        feature_selection=args.feature_selection,
+        feature_selection=args.feature_selection, val_stride=args.val_stride,
     )
     rows = run_campaign(
         specs, args.results_root, args.stride, args.stations, args.tune, args.campaign, list(args.overrides),
         force=args.force, stop_on_error=args.stop_on_error, dry_run=args.dry_run,
-        feature_selection=args.feature_selection,
+        feature_selection=args.feature_selection, val_stride=args.val_stride,
     )
     if any(r["status"] == "interrupted" or r["status"].startswith("failed") for r in rows):
         sys.exit(1)

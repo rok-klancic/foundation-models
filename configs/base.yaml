@@ -9,10 +9,13 @@ horizon_max: 5
 # `val_len` days before them are the validation set, the rest is training data.
 # Every test day is a forecast origin (rolling-origin evaluation); `origin_stride`
 # thins the origins out (1 = every day) if a model is too slow.
+# `val_origin_stride` thins the validation origins only (they score tuning trials, nothing else), so the test
+# window can stay at stride 1 while tuning is cheap; null = the same as `origin_stride`.
 split:
   val_len: 365
   test_len: 365
   origin_stride: 1
+  val_origin_stride: null
 
 metrics: [r2, mae, rmse]
 

@@ -26,6 +26,18 @@ def test_protocol_windows_and_no_overlap(frame, cfg):
         assert p.val_windows[uid].end < p.test_windows[uid].start
 
 
+def test_validation_origin_stride_is_separate_from_test_stride(frame, cfg):
+    base = build_protocol(frame, cfg)
+    thin = build_protocol(frame, {**cfg, "split": {**cfg["split"], "val_origin_stride": 7}})
+    assert thin.test_origins.equals(base.test_origins)  # test origins untouched
+    for uid in frame["unique_id"].unique():
+        cut = thin.val_origins[thin.val_origins.unique_id == uid]["cutoff"]
+        assert len(cut) < len(base.val_origins[base.val_origins.unique_id == uid])
+        assert (cut.diff().dropna().dt.days == 7).all()
+    same = build_protocol(frame, {**cfg, "split": {**cfg["split"], "val_origin_stride": None}})
+    assert same.val_origins.equals(base.val_origins)  # None = same as origin_stride
+
+
 def test_every_horizon_scored_on_same_test_days(frame, cfg):
     p = build_protocol(frame, cfg)
     preds = NaiveForecaster({}, 5, {}).predict(frame, p.test_origins)

@@ -100,6 +100,25 @@ def test_overrides_produce_the_expected_config():
     assert cfg["split"]["origin_stride"] == 7
 
 
+def test_val_stride_tag_override_and_resume(tmp_path):
+    assert {s.tag for s in plan_runs(stride=1, val_stride=7, campaign="x")} == {"x_s1_v7_none", "x_s1_v7_obs", "x_s1_v7_obs_fc"}
+    assert {s.tag for s in plan_runs(stride=7, val_stride=7, campaign="x")} == {"x_s7_none", "x_s7_obs", "x_s7_obs_fc"}
+    assert {s.tag for s in plan_runs(stride=7, campaign="x")} == {"x_s7_none", "x_s7_obs", "x_s7_obs_fc"}
+    spec = _spec(cov="obs", stride=1)
+    assert "split.val_origin_stride=7" in overrides_for(spec, 1, val_stride=7)
+    assert not any("val_origin_stride" in o for o in overrides_for(spec, 1)) and not any(
+        "val_origin_stride" in o for o in overrides_for(spec, 7, val_stride=7)
+    )
+    cfg = load_config("groundwater", "ridge", overrides_for(spec, 1, val_stride=7))
+    assert cfg["split"]["val_origin_stride"] == 7 and cfg["split"]["origin_stride"] == 1
+    # a run saved before the key existed still counts as finished when no val stride is asked for
+    plain = load_config("groundwater", "ridge", overrides_for(spec, 1))
+    old = {**plain, "split": {k: v for k, v in plain["split"].items() if k != "val_origin_stride"}, "tag": spec.tag}
+    run = _make_run(tmp_path, spec, "20260101-000000", old)
+    assert find_completed(tmp_path, spec, plain) == run
+    assert find_completed(tmp_path, spec, cfg) is None  # but not when a val stride is requested
+
+
 def test_find_completed(tmp_path):
     spec = _spec(cov="obs")
     cfg = load_config("groundwater", "ridge", overrides_for(spec, 7))

@@ -114,6 +114,9 @@ the validation score used in tuning; the mask depends on the target day only, so
 still use the same days (the run's `params.json` records `n_scored` / `n_unobserved_dropped`). The tabular
 models apply the same rule to their training labels. Metrics (R², MAE, RMSE) are computed on real levels for every (station, horizon) and averaged over
 stations. All values are in `configs/base.yaml` and can be overridden: `--set split.test_len=180`.
+`split.origin_stride` thins the origins of both windows; `split.val_origin_stride` thins the **validation** origins only
+(they score tuning trials and nothing else), e.g. `origin_stride=1`, `val_origin_stride=7`: tuning on every 7th origin,
+scores on every test day. `null` (default) = the same stride as the test origins.
 
 Every model implements `BaseForecaster.predict(history, origins) -> unique_id, cutoff, h, ds, y_hat`
 (`models/base.py`), so all six models go through identical splitting, scoring and result code.
@@ -204,6 +207,7 @@ uv run fm-compare --dry-run --stride 7                       # list the runs and
 uv run fm-compare --stride 7                                 # run everything
 uv run fm-compare --models tft --datasets groundwater        # a subset (also --covariates, --stations)
 uv run fm-compare --stride 7 --feature-selection             # the same with Boruta (tag `_fs`; skips naive and the runs it cannot change)
+uv run fm-compare --stride 1 --val-stride 7 --tune --feature-selection   # test on every day, tune on every 7th origin (tag `_s1_v7_..`)
 uv run fm-report                                             # tables + figures from the finished runs
 ```
 
@@ -223,7 +227,8 @@ uv run fm-report                                             # tables + figures 
 - **Cost** (RTX 3070 laptop, 8 GB; groundwater, untuned): TFT with `obs_fc` trains about 40 min per run whatever the
   number of stations, `obs` about 13 min; N-HiTS 1-2 min. TimesFM / Chronos-2 with `obs_fc` take about 0.5 / 0.36 s per
   forecast origin (so a run at stride 1 takes hours), with `none` 0.06 / 0.01 s; raising their batch size does not
-  help. `--tune` multiplies the cost of every run by about the number of trials (15).
+  help. `--tune` multiplies the cost of every run by about the number of trials (15); for TimesFM / Chronos-2 every
+  `context_length` trial predicts all validation origins, so `--val-stride 7` cuts most of their tuning cost at stride 1.
 
 ## Notes
 

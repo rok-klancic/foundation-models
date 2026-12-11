@@ -67,12 +67,17 @@ def plan_runs(
     tune: bool = False,
     campaign: str = "cmp",
     feature_selection: bool = False,
+    val_stride: int | None = None,
 ) -> list[RunSpec]:
     """All runs of a campaign (default: everything). ``naive`` ignores covariates, so it only runs with ``none``.
 
     With ``feature_selection`` the runs that Boruta cannot change are left out: ``naive``, and the ``none``
-    covariate set of the models that only use raw covariates (they would repeat the run without selection)."""
+    covariate set of the models that only use raw covariates (they would repeat the run without selection).
+
+    ``val_stride`` (``split.val_origin_stride``, the stride of the validation origins that score tuning trials) is
+    part of the tag when it differs from ``stride``."""
     specs = []
+    stride_tag = f"s{stride}" + (f"_v{val_stride}" if val_stride and val_stride != stride else "")
     for dataset in datasets or DATASETS:
         for model in models or MODELS:
             for cov in covsets or list(COVARIATE_SETS):
@@ -80,17 +85,19 @@ def plan_runs(
                     continue
                 if feature_selection and (model == "naive" or (cov == "none" and model not in ENGINEERED_MODELS)):
                     continue
-                tag = f"{campaign}_s{stride}_{cov}" + ("_tuned" if tune else "") + ("_fs" if feature_selection else "")
+                tag = f"{campaign}_{stride_tag}_{cov}" + ("_tuned" if tune else "") + ("_fs" if feature_selection else "")
                 specs.append(RunSpec(dataset, model, cov, tuple(COVARIATE_SETS[cov]), tag))
     return specs
 
 
 def overrides_for(
     spec: RunSpec, stride: int, stations: list[str] | None = None, tune: bool = False, extra: list[str] | None = None,
-    feature_selection: bool = False,
+    feature_selection: bool = False, val_stride: int | None = None,
 ) -> list[str]:
     """The ``--set`` values of a run (also used to compute the config the run is expected to have)."""
     out = [f"model.covariates=[{','.join(spec.covariates)}]", f"split.origin_stride={stride}"]
+    if val_stride and val_stride != stride:
+        out.append(f"split.val_origin_stride={val_stride}")
     if stations:
         out.append(f"data.stations=[{','.join(stations)}]")
     if tune:
@@ -113,6 +120,9 @@ def _comparable(cfg: dict[str, Any], tuned: bool) -> dict[str, Any]:
     """Config minus what legitimately differs between the expected and the saved one."""
     cfg = copy.deepcopy(cfg)
     cfg.pop("tag", None)
+    if cfg.get("split", {}).get("val_origin_stride") is None:
+        # unset = same stride as the test origins; runs saved before the key existed lack it
+        cfg.get("split", {}).pop("val_origin_stride", None)
     if not (cfg.get("feature_selection") or {}).get("enabled"):
         # a disabled selection changes nothing, so its settings (and runs saved before the section existed) are ignored
         cfg.pop("feature_selection", None)
@@ -170,6 +180,7 @@ def run_campaign(
     stop_on_error: bool = False,
     dry_run: bool = False,
     feature_selection: bool = False,
+    val_stride: int | None = None,
 ) -> list[dict[str, Any]]:
     """Run (or skip) every spec in order; return one status row per spec."""
     results_root = Path(results_root)
@@ -181,7 +192,7 @@ def run_campaign(
     rows: list[dict[str, Any]] = []
 
     for i, spec in enumerate(specs, 1):
-        overrides = overrides_for(spec, stride, stations, tune, extra, feature_selection)
+        overrides = overrides_for(spec, stride, stations, tune, extra, feature_selection, val_stride)
         expected = load_config(spec.dataset, spec.model, overrides)
         done = None if force else find_completed(results_root, spec, expected, tune)
         args = fm_run_args(spec, overrides, results_root)

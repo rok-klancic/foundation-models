@@ -8,6 +8,9 @@ A *forecast origin* ``t`` is a day at the end of which the model issues forecast
 weather forecasts issued on day ``t``. Evaluation windows are defined on *target* dates:
 a prediction for day ``d = t + h`` counts toward a window if ``d`` lies inside it, so each
 horizon is scored on exactly the same target days (``test_len`` of them).
+
+``split.origin_stride`` thins the test origins; ``split.val_origin_stride`` (default: the same) thins the
+validation origins, which only score tuning trials.
 """
 
 from __future__ import annotations
@@ -51,6 +54,7 @@ def build_protocol(df: pd.DataFrame, cfg: dict[str, Any]) -> Protocol:
     """Cut every station of a long frame according to ``cfg['split']`` and ``cfg['horizon_max']``."""
     val_len, test_len = cfg["split"]["val_len"], cfg["split"]["test_len"]
     stride = cfg["split"].get("origin_stride", 1)
+    val_stride = cfg["split"].get("val_origin_stride") or stride
     horizon_max = cfg["horizon_max"]
 
     train_parts, train_val_parts = [], []
@@ -70,8 +74,8 @@ def build_protocol(df: pd.DataFrame, cfg: dict[str, Any]) -> Protocol:
         train_parts.append(g.iloc[: n - test_len - val_len])
         train_val_parts.append(g.iloc[: n - test_len])
         val_windows[uid], test_windows[uid] = val_w, test_w
-        for store, w in ((val_origins, val_w), (test_origins, test_w)):
-            store.extend((uid, t) for t in make_origins(dates, w, horizon_max, stride))
+        for store, w, s in ((val_origins, val_w, val_stride), (test_origins, test_w, stride)):
+            store.extend((uid, t) for t in make_origins(dates, w, horizon_max, s))
 
     def origins_frame(rows: list[tuple[str, pd.Timestamp]]) -> pd.DataFrame:
         return pd.DataFrame(rows, columns=["unique_id", "cutoff"])
