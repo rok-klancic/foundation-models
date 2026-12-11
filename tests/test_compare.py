@@ -41,6 +41,42 @@ def test_full_matrix_is_38_runs_and_naive_is_univariate():
     assert all(s.tag.endswith("_tuned") for s in plan_runs(tune=True))
 
 
+def test_feature_selection_campaign_is_tagged_and_skips_runs_boruta_cannot_change():
+    specs = plan_runs(stride=7, campaign="x", feature_selection=True)
+    assert all(s.tag.endswith("_fs") for s in specs)
+    assert "naive" not in {s.model for s in specs}
+    # without covariates only the models with engineered features (lags, calendar) have anything to select
+    assert {s.model for s in specs if s.cov_name == "none"} == {"ridge", "lightgbm"}
+    assert {s.model for s in specs if s.cov_name == "obs_fc"} == set(MODELS) - {"naive"}
+    n_models = len(MODELS) - 1  # everything but naive
+    assert len(specs) == 2 * (2 + n_models + n_models)  # per dataset: 2 models without covariates, all with obs / obs_fc
+    assert plan_runs(tune=True, feature_selection=True)[0].tag.endswith("_tuned_fs")
+    assert not any(s.tag.endswith("_fs") for s in plan_runs())  # off by default: the matrix is unchanged
+
+
+def test_feature_selection_override():
+    spec = _spec(cov="obs")
+    assert "feature_selection.enabled=true" in overrides_for(spec, 7, feature_selection=True)
+    assert "feature_selection.enabled=true" not in overrides_for(spec, 7)
+    cfg = load_config("groundwater", "ridge", overrides_for(spec, 7, feature_selection=True))
+    assert cfg["feature_selection"]["enabled"] is True
+    assert load_config("groundwater", "ridge")["feature_selection"]["enabled"] is False
+
+
+def test_runs_saved_before_feature_selection_still_count_as_finished(tmp_path):
+    """Adding the (disabled) ``feature_selection`` section must not invalidate earlier campaigns."""
+    spec = _spec(cov="obs")
+    cfg = load_config("groundwater", "ridge", overrides_for(spec, 7))
+    legacy = {k: v for k, v in cfg.items() if k != "feature_selection"}
+    run = _make_run(tmp_path, spec, "20260101-000000", {**legacy, "tag": spec.tag})
+    assert find_completed(tmp_path, spec, cfg) == run
+    # a disabled section differing in its settings does not matter either, an enabled one does
+    tweaked = load_config("groundwater", "ridge", overrides_for(spec, 7, extra=["feature_selection.n_trials=5"]))
+    assert find_completed(tmp_path, spec, tweaked) == run
+    enabled = load_config("groundwater", "ridge", overrides_for(spec, 7, feature_selection=True))
+    assert find_completed(tmp_path, spec, enabled) is None
+
+
 def test_run_args_and_overrides():
     spec = _spec(cov="obs_fc")
     overrides = overrides_for(spec, 7, ["85065", "85064"], tune=True, extra=["split.test_len=180"])

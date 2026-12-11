@@ -5,9 +5,9 @@ covariates: []                 # [] = univariate; or [weather_obs] / [weather_ob
 scope: per_station             # per_station | global (pool all stations)
 target_transform: diff         # diff: predict y_{t+h} - y_t, then add y_t back | level
 features:                      # run-time feature engineering (see foundation_models/features.py)
-  target_diffs: [1, 2, 3, 5, 7, 10]
-  weather_lags: [1, 2, 3, 5, 7]
-  weather_windows: [3, 7, 14]
+  target_diffs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]   # y_t - y_{t-k}
+  weather_lags: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]   # weather_{t-k}
+  weather_windows: [2, 3, 4, 5, 6, 7, 8, 9, 10]   # rolling mean over the last w days (incl. t)
   calendar: true
 params:
   alpha: 1.0

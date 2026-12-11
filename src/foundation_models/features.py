@@ -14,9 +14,9 @@ import numpy as np
 import pandas as pd
 
 DEFAULT_SPEC: dict[str, Any] = {
-    "target_diffs": [1, 2, 3, 5, 7, 10],  # y_t - y_{t-k}
-    "weather_lags": [1, 2, 3, 5, 7],  # weather_{t-k}
-    "weather_windows": [3, 7, 14],  # rolling mean over the last w days
+    "target_diffs": list(range(1, 11)),  # y_t - y_{t-k}
+    "weather_lags": list(range(1, 11)),  # weather_{t-k}
+    "weather_windows": list(range(2, 11)),  # rolling mean over the last w days
     "calendar": True,  # sin/cos day-of-year, month
 }
 

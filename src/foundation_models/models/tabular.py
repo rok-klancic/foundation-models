@@ -26,13 +26,21 @@ from foundation_models.models.base import BaseForecaster
 class TabularForecaster(BaseForecaster):
     """Shared direct-strategy machinery; subclasses only define the estimator."""
 
+    engineered_features = True
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.scope: str = self.cfg.get("scope", "per_station")
         self.transform: str = self.cfg.get("target_transform", "diff")
         self.feature_spec: dict[str, Any] = self.cfg.get("features", {})
         self.select_k: int | None = self.params.get("select_k")
+        # engineered columns accepted by Boruta (feature_selection.py); None = use every feature
+        self.selected_features: list[str] | None = self.cfg.get("selected_features")
         self._models: dict[str, list[Pipeline]] = {}
+
+    def _features(self, df: pd.DataFrame) -> pd.DataFrame:
+        X = build_features(df, self.covariates, self.feature_spec)
+        return X[self.selected_features] if self.selected_features else X
 
     @abstractmethod
     def make_regressor(self) -> RegressorMixin: ...
@@ -52,7 +60,7 @@ class TabularForecaster(BaseForecaster):
 
     def fit(self, data: pd.DataFrame, val_size: int = 0) -> TabularForecaster:
         data = data.sort_values(["unique_id", "ds"]).reset_index(drop=True)
-        X = build_features(data, self.covariates, self.feature_spec)
+        X = self._features(data)
         targets = horizon_targets(data, self.horizon_max, self.transform)
         self._models = {}
         for key, mask in self._groups(data).items():
@@ -71,7 +79,7 @@ class TabularForecaster(BaseForecaster):
 
     def predict(self, history: pd.DataFrame, origins: pd.DataFrame) -> pd.DataFrame:
         history = history.sort_values(["unique_id", "ds"]).reset_index(drop=True)
-        X = build_features(history, self.covariates, self.feature_spec)
+        X = self._features(history)
         keys = pd.MultiIndex.from_frame(history[["unique_id", "ds"]])
         pos = keys.get_indexer(pd.MultiIndex.from_arrays([origins["unique_id"], origins["cutoff"]]))
         if (pos < 0).any():

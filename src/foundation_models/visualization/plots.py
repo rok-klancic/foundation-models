@@ -12,14 +12,16 @@ import pandas as pd  # noqa: E402
 
 
 def plot_metric_by_horizon(runs: pd.DataFrame, dataset: str, metric: str, out_path: Path) -> Path:
-    """Station-averaged ``metric`` vs forecast horizon, one line per (model, covariates)."""
+    """Station-averaged ``metric`` vs forecast horizon, one line per (model, covariates, tuned, feature selection)."""
     data = runs[(runs["dataset"] == dataset) & (runs["h"].astype(str) != "all")].copy()
     data["h"] = data["h"].astype(int)
-    avg = data.groupby(["model", "covariates", "h"])[metric].mean().reset_index()
+    group = ["model", "covariates", "tuned", "feature_selection"]
+    avg = data.groupby([*group, "h"])[metric].mean().reset_index()
 
     fig, ax = plt.subplots(figsize=(6.5, 4))
-    for (model, cov), g in avg.groupby(["model", "covariates"]):
-        ax.plot(g["h"], g[metric], marker="o", label=f"{model} [{cov}]")
+    for (model, cov, tuned, fs), g in avg.groupby(group):
+        label = f"{model} [{cov}]" + (" tuned" if tuned else "") + (" +boruta" if fs else "")
+        ax.plot(g["h"], g[metric], marker="o", label=label)
     ax.set_xlabel("forecast horizon (days)")
     ax.set_ylabel(metric)
     ax.set_xticks(sorted(avg["h"].unique()))

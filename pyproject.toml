@@ -3,7 +3,7 @@ name = "foundation-models"
 version = "0.1.0"
 description = "Comparing classical ML, deep learning and time series foundation models on groundwater and surface water forecasting."
 readme = "README.md"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy",
     "pandas>=2.1",
@@ -20,6 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 classical = ["lightgbm>=4.0"]
+selection = ["borutashap-modern[lightgbm]>=1.1"]
 deep = ["neuralforecast>=3.0"]
 foundation = [
     "timesfm[torch]>=3.0",
@@ -45,6 +46,11 @@ packages = ["src/foundation_models"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["slow: downloads model weights / needs a GPU or long runtime"]
+filterwarnings = [
+    # third-party deprecations raised on every Boruta iteration (BorutaShap / shap), not ours to fix
+    "ignore:The approximate argument has been deprecated:DeprecationWarning",
+    "ignore:The inplace keyword in DataFrame.drop:Warning",
+]
 
 [tool.ruff]
 line-length = 100

@@ -41,6 +41,9 @@ COVARIATE_SETS: dict[str, list[str]] = {
     "obs": ["weather_obs"],
     "obs_fc": ["weather_obs", "weather_forecast"],
 }
+#: models that build engineered features (so Boruta also applies without covariates: lags, calendar);
+#: the same models as ``engineered_features = True`` in models/tabular.py, listed here to avoid importing them
+ENGINEERED_MODELS = {"ridge", "lightgbm"}
 
 _STATUS_FIELDS = ["finished", "dataset", "model", "covariates", "tag", "status", "minutes", "r2_all", "run_dir", "log"]
 _ENTRY = "from foundation_models.cli import run_main; run_main()"
@@ -63,21 +66,28 @@ def plan_runs(
     stride: int = 1,
     tune: bool = False,
     campaign: str = "cmp",
+    feature_selection: bool = False,
 ) -> list[RunSpec]:
-    """All runs of a campaign (default: everything). ``naive`` ignores covariates, so it only runs with ``none``."""
+    """All runs of a campaign (default: everything). ``naive`` ignores covariates, so it only runs with ``none``.
+
+    With ``feature_selection`` the runs that Boruta cannot change are left out: ``naive``, and the ``none``
+    covariate set of the models that only use raw covariates (they would repeat the run without selection)."""
     specs = []
     for dataset in datasets or DATASETS:
         for model in models or MODELS:
             for cov in covsets or list(COVARIATE_SETS):
                 if model == "naive" and cov != "none":
                     continue
-                tag = f"{campaign}_s{stride}_{cov}" + ("_tuned" if tune else "")
+                if feature_selection and (model == "naive" or (cov == "none" and model not in ENGINEERED_MODELS)):
+                    continue
+                tag = f"{campaign}_s{stride}_{cov}" + ("_tuned" if tune else "") + ("_fs" if feature_selection else "")
                 specs.append(RunSpec(dataset, model, cov, tuple(COVARIATE_SETS[cov]), tag))
     return specs
 
 
 def overrides_for(
-    spec: RunSpec, stride: int, stations: list[str] | None = None, tune: bool = False, extra: list[str] | None = None
+    spec: RunSpec, stride: int, stations: list[str] | None = None, tune: bool = False, extra: list[str] | None = None,
+    feature_selection: bool = False,
 ) -> list[str]:
     """The ``--set`` values of a run (also used to compute the config the run is expected to have)."""
     out = [f"model.covariates=[{','.join(spec.covariates)}]", f"split.origin_stride={stride}"]
@@ -85,6 +95,8 @@ def overrides_for(
         out.append(f"data.stations=[{','.join(stations)}]")
     if tune:
         out.append("tuning.enabled=true")
+    if feature_selection:
+        out.append("feature_selection.enabled=true")
     out.extend(extra or [])
     return out
 
@@ -101,6 +113,9 @@ def _comparable(cfg: dict[str, Any], tuned: bool) -> dict[str, Any]:
     """Config minus what legitimately differs between the expected and the saved one."""
     cfg = copy.deepcopy(cfg)
     cfg.pop("tag", None)
+    if not (cfg.get("feature_selection") or {}).get("enabled"):
+        # a disabled selection changes nothing, so its settings (and runs saved before the section existed) are ignored
+        cfg.pop("feature_selection", None)
     if tuned:  # a tuned run saves the best params in model.params
         cfg.get("model", {}).pop("params", None)
     return cfg
@@ -154,6 +169,7 @@ def run_campaign(
     force: bool = False,
     stop_on_error: bool = False,
     dry_run: bool = False,
+    feature_selection: bool = False,
 ) -> list[dict[str, Any]]:
     """Run (or skip) every spec in order; return one status row per spec."""
     results_root = Path(results_root)
@@ -165,7 +181,7 @@ def run_campaign(
     rows: list[dict[str, Any]] = []
 
     for i, spec in enumerate(specs, 1):
-        overrides = overrides_for(spec, stride, stations, tune, extra)
+        overrides = overrides_for(spec, stride, stations, tune, extra, feature_selection)
         expected = load_config(spec.dataset, spec.model, overrides)
         done = None if force else find_completed(results_root, spec, expected, tune)
         args = fm_run_args(spec, overrides, results_root)

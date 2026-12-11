@@ -26,6 +26,11 @@ class BaseForecaster(ABC):
     name: str = "base"
     #: whether ``fit`` can early-stop on the last ``val_size`` rows (see ``neural.py``)
     early_stopping: bool = False
+    #: whether the model reads covariates / engineered features at all (False: feature selection is skipped)
+    uses_features: bool = True
+    #: whether the model builds ``features.build_features`` columns itself and can restrict them to
+    #: ``model_cfg["selected_features"]`` (else feature selection only reduces the raw ``covariates``)
+    engineered_features: bool = False
 
     def __init__(
         self,

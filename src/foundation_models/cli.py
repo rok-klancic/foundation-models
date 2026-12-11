@@ -38,6 +38,7 @@ def run_main(argv: list[str] | None = None) -> None:
     parser.add_argument("--model", required=True, choices=MODEL_NAMES)
     parser.add_argument("--stations", nargs="+", help="station ids (default: all stations)")
     parser.add_argument("--tune", action="store_true", help="hyper-parameter search on the validation window")
+    parser.add_argument("--feature-selection", action="store_true", help="Boruta feature selection (see configs/base.yaml)")
     parser.add_argument("--tag", default="", help="suffix for the run folder name")
     parser.add_argument(
         "--results-root", type=Path, default=RESULTS_DIR,
@@ -54,6 +55,8 @@ def run_main(argv: list[str] | None = None) -> None:
         overrides.append(f"data.stations=[{','.join(args.stations)}]")
     if args.tune:
         overrides.append("tuning.enabled=true")
+    if args.feature_selection:
+        overrides.append("feature_selection.enabled=true")
     if args.tag:
         overrides.append(f"tag={args.tag}")
     run_experiment(args.data, args.model, overrides, results_root=args.results_root)
@@ -79,6 +82,10 @@ def compare_main(argv: list[str] | None = None) -> None:
     parser.add_argument("--stations", nargs="+", help="station ids (default: all stations)")
     parser.add_argument("--stride", type=int, default=1, help="split.origin_stride, the same for every model (default 1)")
     parser.add_argument("--tune", action="store_true", help="hyper-parameter search on the validation window (slow)")
+    parser.add_argument(
+        "--feature-selection", action="store_true",
+        help="Boruta feature selection (tag suffix _fs); skips naive and the covariate-free runs of models without features",
+    )
     parser.add_argument("--campaign", default="cmp", help="name; part of the run tags and of the log folder")
     parser.add_argument("--results-root", type=Path, default=RESULTS_DIR)
     parser.add_argument(
@@ -91,10 +98,14 @@ def compare_main(argv: list[str] | None = None) -> None:
     parser.add_argument("--dry-run", action="store_true", help="only print the runs and their commands")
     args = parser.parse_args(argv)
 
-    specs = plan_runs(args.datasets, args.models, args.covariates, args.stride, args.tune, args.campaign)
+    specs = plan_runs(
+        args.datasets, args.models, args.covariates, args.stride, args.tune, args.campaign,
+        feature_selection=args.feature_selection,
+    )
     rows = run_campaign(
         specs, args.results_root, args.stride, args.stations, args.tune, args.campaign, list(args.overrides),
         force=args.force, stop_on_error=args.stop_on_error, dry_run=args.dry_run,
+        feature_selection=args.feature_selection,
     )
     if any(r["status"] == "interrupted" or r["status"].startswith("failed") for r in rows):
         sys.exit(1)

@@ -5,9 +5,9 @@ covariates: []
 scope: per_station
 target_transform: diff
 features:
-  target_diffs: [1, 2, 3, 5, 7, 10]
-  weather_lags: [1, 2, 3, 5, 7]
-  weather_windows: [3, 7, 14]
+  target_diffs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]   # y_t - y_{t-k}
+  weather_lags: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]   # weather_{t-k}
+  weather_windows: [2, 3, 4, 5, 6, 7, 8, 9, 10]   # rolling mean over the last w days (incl. t)
   calendar: true
 params:
   n_estimators: 400            # fixed: trades off against learning_rate, which is the one that is tuned

@@ -46,6 +46,7 @@ src/foundation_models/
   paths.py config.py              repo-anchored paths, YAML loading + overrides
   data/                           sources, stations, weather, forecasts, build, load
   features.py                     run-time lag/rolling features (tabular models only)
+  feature_selection.py            Boruta (BorutaShap) feature selection, shared by every model
   splits.py evaluation.py         protocol and metrics, shared by every model
   models/                         base interface, registry, tabular, neural, timesfm, chronos, naive
   tuning.py runner.py results.py reporting.py cli.py
@@ -125,7 +126,7 @@ Tests check that forecasts do not change when everything after an origin is alte
 
 | Model | weather_obs | weather_forecast |
 |---|---|---|
-| Ridge, LightGBM | lag/rolling features | raw forecast columns |
+| Ridge, LightGBM | lags 1-10 and rolling means 2-10 (`features:` in the model config) | raw forecast columns |
 | N-HiTS | historic exog (`hist_exog_list`) | future exog (`futr_exog_list`), optional subset `forecast_variables` |
 | TFT | historic exog (`hist_exog_list`) | future exog (`futr_exog_list`), optional subset `forecast_variables` |
 | TimesFM 3 | past-only covariates | past-and-future covariates |
@@ -142,6 +143,28 @@ behaviour) shows the model cleaner forecasts than it gets at long horizons. Inst
 N-HiTS and TFT also get a future covariate `fc_lead` (the `L` of each value; `k` at step `k`) so they can learn
 how far to trust a forecast (`lead_feature: true`).
 Old behaviour: `--set model.history_lead=1 model.lead_feature=false` (neural), `model.history_lead=0` (FMs).
+
+### Feature selection (Boruta)
+
+`--feature-selection` (or `--set feature_selection.enabled=true`; settings in `configs/base.yaml`) selects features
+with [BorutaShap](https://pypi.org/project/borutashap-modern/) (`uv sync --extra selection`): a LightGBM regressor
+with SHAP importances is compared with shuffled "shadow" copies of every feature, once per horizon, and the features
+accepted for any horizon are kept. It is fitted on the **training window only** (validation and test rows are never
+seen), once per (dataset, covariate set, split, model family), and cached in `results/_cache/feature_selection/`, so
+the models of a family reuse one Boruta run. The target of the selection model is the direct-forecast one,
+`y_{t+h} - y_t`.
+
+| Model | Selects among | What is kept |
+|---|---|---|
+| Ridge, LightGBM | their engineered features (`features:` in the model config: target diffs 1-10, weather lags 1-10, rolling means 2-10, raw forecasts, calendar; 498 with both covariate groups) | exactly the accepted columns (also without covariates: target diffs, calendar) |
+| N-HiTS, TFT, TimesFM 3, Chronos-2 | the raw columns only, **no lags or rolling means** (`RAW_SPEC`: `y_level`, observed and forecast columns, calendar; 165 with both groups) | the accepted observed columns, and a forecast variable (all its leads) if any of its columns was; an emptied group is dropped |
+| naive | nothing | it uses no features |
+
+If nothing is accepted the model keeps `y_level` only. `select_k` (`SelectKBest`) still works on top. A run records
+the result in `feature_selection.json` and `params.json` (`n_features_selected`, `selected_covariates`), and
+`fm-report` / `fm-compare` (tag suffix `_fs`) keep runs with and without selection apart. The selection model is
+a LightGBM proxy: for the deep and foundation models it ranks raw covariates by usefulness for a LightGBM forecaster,
+not for the model that finally uses them.
 
 ### Results
 
@@ -180,6 +203,7 @@ tried exhaustively, once per combination, instead: the foundation models (TimesF
 uv run fm-compare --dry-run --stride 7                       # list the runs and their commands, run nothing
 uv run fm-compare --stride 7                                 # run everything
 uv run fm-compare --models tft --datasets groundwater        # a subset (also --covariates, --stations)
+uv run fm-compare --stride 7 --feature-selection             # the same with Boruta (tag `_fs`; skips naive and the runs it cannot change)
 uv run fm-report                                             # tables + figures from the finished runs
 ```
 

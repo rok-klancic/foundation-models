@@ -24,5 +24,28 @@ tuning:
   pruner_startup_trials: 5   # median pruner (early-stopping models only): trials that are never pruned ...
   pruner_warmup_steps: 100   # ... and training steps before a trial can be pruned
 
+# Boruta feature selection (BorutaShap: LightGBM + SHAP importances), for every model that uses covariates.
+# Fitted once per (dataset, covariate set, model family) on the training window only, one run per horizon, keeping
+# the union of the accepted features, and cached in results/_cache/feature_selection/.
+#   * ridge / lightgbm: select among their engineered features (the `features:` lags, rolling means and target
+#     differences of the model config, raw forecasts, calendar) and keep exactly the accepted ones
+#   * nhits / tft / timesfm / chronos2: select among the raw columns only (no lags or rolling means) and keep the
+#     accepted observed columns and the forecast variables (with all their leads) with an accepted column
+# Off by default; enable with `fm-run --feature-selection` or `fm-compare --feature-selection`.
+feature_selection:
+  enabled: false
+  method: boruta_shap
+  importance_measure: shap     # shap (accurate) | gini (about 10x faster)
+  n_trials: 50                 # Boruta iterations per horizon
+  percentile: 100              # shadow-feature importance percentile a feature has to beat
+  pvalue: 0.05
+  max_rows: 20000              # random subsample of the pooled training rows per horizon
+  horizons: null               # null = 1..horizon_max
+  target_transform: diff       # target of the selection model: diff (y_{t+h} - y_t) | level
+  tentative_fix: true          # decide tentative features with TentativeRoughFix ...
+  keep_tentative: false        # ... else keep (true) or drop (false) them
+  estimator: {n_estimators: 200, num_leaves: 31}
+  cache: true
+
 # Where run folders are written: results/<dataset>/<model>/<timestamp>_<tag>/
 tag: ""

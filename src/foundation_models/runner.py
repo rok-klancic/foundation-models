@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import time
 from pathlib import Path
 
@@ -11,6 +12,11 @@ import pandas as pd
 from foundation_models.config import load_config
 from foundation_models.data.load import covariate_groups, load_dataset
 from foundation_models.evaluation import attach_truth, score, summarize
+from foundation_models.feature_selection import (
+    feature_selection_config,
+    model_cfg_with_selection,
+    select_features,
+)
 from foundation_models.models.registry import get_model_class
 from foundation_models.paths import RESULTS_DIR
 from foundation_models.results import new_run_dir, save_run
@@ -43,16 +49,33 @@ def run_experiment(
     print(f"[{dataset}/{model}] {n_stations} stations, covariates={list(covariates)}")
 
     start = time.time()
+
+    # Boruta feature selection, fitted on the training window only (so it never sees validation or test
+    # rows) and shared through an on-disk cache by every model with the same dataset and covariate set.
+    # ``selected_features`` goes to the model only, not into the saved config.
+    selection = None
+    if feature_selection_config(cfg)["enabled"] and model_cls.uses_features and (
+        covariates or model_cls.engineered_features
+    ):
+        selection = select_features(
+            dataset, protocol.train, covariates, cfg, cache_root=results_root, engineered=model_cls.engineered_features
+        )
+        covariates = selection.covariates
+        print(f"[{dataset}/{model}] Boruta: {selection.summary()}")
+
+    def with_selection(model_cfg: dict) -> dict:
+        return model_cfg_with_selection(model_cls, model_cfg, selection) if selection else copy.deepcopy(model_cfg)
+
     steps_info: dict = {}
     if cfg["tuning"]["enabled"]:
-        best, steps_info = tune(model_cls, cfg, df, protocol, covariates)
+        best, steps_info = tune(model_cls, {**cfg, "model": with_selection(cfg["model"])}, df, protocol, covariates)
         cfg = copy.deepcopy(cfg)
         cfg["model"]["params"] = {**cfg["model"].get("params", {}), **best}
 
     # Models that early-stop are refitted on train + validation for a fixed number of steps: the median
     # stopping step of the best tuning trials, or (untuned) the stopping step of one early-stopped fit that
     # holds the validation window out. The step count goes to the model only, not into the saved config.
-    model_cfg = copy.deepcopy(cfg["model"])
+    model_cfg = with_selection(cfg["model"])
     if getattr(model_cls, "early_stopping", False):
         if not steps_info.get("final_steps"):
             probe = model_cls(model_cfg, cfg["horizon_max"], covariates, cfg["seed"])
@@ -93,8 +116,12 @@ def run_experiment(
             "n_test_origins": int(len(protocol.test_origins)),
             "n_scored": int(len(scored)),
             "n_unobserved_dropped": int(n_unobserved_dropped),
+            **({"n_features_selected": len(selection.features),
+                "selected_covariates": selection.covariates} if selection else {}),
         }
         save_run(run_dir, cfg, params, per_station, summary, scored)
+        if selection:
+            (run_dir / "feature_selection.json").write_text(json.dumps(selection.to_dict(), indent=2))
         print(f"[{dataset}/{model}] saved to {run_dir}")
     return summary, run_dir
 

@@ -10,6 +10,7 @@ from foundation_models.models.base import BaseForecaster
 
 class NaiveForecaster(BaseForecaster):
     name = "naive"
+    uses_features = False
 
     def predict(self, history: pd.DataFrame, origins: pd.DataFrame) -> pd.DataFrame:
         y = history.set_index(["unique_id", "ds"])["y"]
