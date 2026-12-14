@@ -2,9 +2,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from conftest import make_frame
 from foundation_models.evaluation import PREDICTION_COLUMNS, attach_truth, score
 from foundation_models.features import horizon_targets
 from foundation_models.models.tabular import LightGBMForecaster, RidgeForecaster
+from foundation_models.parallel import n_jobs, physical_cores
 from foundation_models.splits import build_protocol, restrict_to_windows
 
 CASES = [
@@ -90,3 +92,40 @@ def test_lightgbm_params_reach_the_regressor():
     assert default.subsample_freq == 1 and default.max_depth == -1 and default.random_state == 7  # subsample is active
     tuned = LightGBMForecaster({"params": {"num_leaves": 9, "min_child_samples": 33, "reg_lambda": 2.5}}, 5, {}, 0).make_regressor()
     assert (tuned.num_leaves, tuned.min_child_samples, tuned.reg_lambda) == (9, 33, 2.5)
+
+
+# ---------------------------------------------------------------------------------------------- parallel fits
+PARALLEL_CASES = [
+    (RidgeForecaster, {"params": {"alpha": 1.0}}),
+    (RidgeForecaster, {"scope": "global", "params": {"alpha": 1.0, "select_k": 10}}),
+    (LightGBMForecaster, {"params": {"n_estimators": 20, "num_leaves": 4, "min_child_samples": 5}}),
+]
+
+
+@pytest.mark.parametrize("cls,model_cfg", PARALLEL_CASES)
+def test_parallel_fit_matches_serial_exactly(cls, model_cfg, monkeypatch, cfg):
+    """The (station, horizon) fits are independent, so the worker count must not change a single prediction."""
+    frame = make_frame(stations=("a", "b", "c", "d"))
+    groups = {"weather_obs": ["precipitation", "temperature_avg"]}
+    p = build_protocol(frame, cfg)
+
+    def predict(jobs: str) -> pd.DataFrame:
+        monkeypatch.setenv("FM_N_JOBS", jobs)
+        return cls(model_cfg, 5, groups, 0).fit(p.train_val).predict(frame, p.test_origins)
+
+    serial, parallel = predict("1"), predict("3")
+    pd.testing.assert_frame_equal(serial, parallel, check_exact=True)
+
+
+def test_lightgbm_fits_are_single_threaded_by_default_and_params_still_win():
+    assert LightGBMForecaster({"params": {}}, 5, {}, 0).make_regressor().n_jobs == 1
+    assert LightGBMForecaster({"params": {"n_jobs": 4}}, 5, {}, 0).make_regressor().n_jobs == 4
+
+
+def test_n_jobs_reads_the_environment(monkeypatch):
+    monkeypatch.delenv("FM_N_JOBS", raising=False)
+    assert n_jobs() == physical_cores() >= 1  # unset: the whole machine, as LightGBM's n_jobs=-1 used to
+    monkeypatch.setenv("FM_N_JOBS", "6")
+    assert n_jobs() == 6
+    monkeypatch.setenv("FM_N_JOBS", "junk")
+    assert n_jobs() == physical_cores()

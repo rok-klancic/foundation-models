@@ -208,6 +208,7 @@ uv run fm-compare --stride 7                                 # run everything
 uv run fm-compare --models tft --datasets groundwater        # a subset (also --covariates, --stations)
 uv run fm-compare --stride 7 --feature-selection             # the same with Boruta (tag `_fs`; skips naive and the runs it cannot change)
 uv run fm-compare --stride 1 --val-stride 7 --tune --feature-selection   # test on every day, tune on every 7th origin (tag `_s1_v7_..`)
+uv run fm-compare --stride 7 --cpu-workers 2 --gpu-workers 2   # several runs at once (see "Concurrent runs")
 uv run fm-report                                             # tables + figures from the finished runs
 ```
 
@@ -218,8 +219,22 @@ uv run fm-report                                             # tables + figures 
   equals the config it would get now. After a crash or Ctrl-C re-run the same command: only missing runs are done.
   Edit a model YAML and only that model's runs are redone; a global `--set` changes every run's config, so everything
   is redone. `--force` redoes finished runs too.
-- **Robust.** A failing run (e.g. out of GPU memory) is logged and the next one starts (`--stop-on-error` to stop).
-  The exit code is 1 if any run failed.
+- **Robust.** A failing run (e.g. out of GPU memory) is logged and the next one starts (`--stop-on-error` to stop:
+  runs already going finish, nothing new starts). The exit code is 1 if any run failed.
+- **Concurrent runs.** `--cpu-workers N` (naive / ridge / lightgbm, default 1) and `--gpu-workers M` (N-HiTS / TFT /
+  TimesFM / Chronos-2, default 0 = no GPU lane, everything runs one after another as before) run that many `fm-run`
+  processes at once, each lane in the usual cheap-first order. Every child gets a share of the physical cores through
+  `OMP_NUM_THREADS` / BLAS caps and `FM_N_JOBS` (a GPU run at most 4 threads, the CPU runs share the rest; 16 cores with
+  `--cpu-workers 2 --gpu-workers 2` is 4 threads per run); `--threads-per-run N` sets it by hand. A single active run
+  gets all cores. Only the parent writes `status.csv` (one row per finished run, in completion order); Ctrl-C stops
+  every child and its helper processes, and re-running the command resumes. `--dry-run` shows the lane of each run.
+  Start with `--gpu-workers 2` and watch the GPU memory: a run that runs out of it just fails and is redone on resume.
+- **Parallel fits.** Ridge / LightGBM fit their independent (station, horizon) models side by side (`FM_N_JOBS`
+  threads, one thread per fit; LightGBM's own `n_jobs` now defaults to 1), and Boruta runs its horizons in `FM_N_JOBS`
+  processes. Unset, `FM_N_JOBS` is the number of physical cores (what LightGBM's all-threads default used before);
+  `fm-run --jobs N` sets it by hand (`1` = serial). The predictions are identical for every worker count.
+  Runs that need the same Boruta selection wait for the first one and read the cache (a lock file next to the cache
+  entry; use a local disk, not a network share).
 - **Logs.** `results/_logs/<campaign>/<dataset>_<model>_<covariates>.log` (one per run, with the traceback of a failure)
   and `status.csv` (status, minutes, mean R2 per run). Use `--campaign <name>` to keep separate campaigns apart.
 - **On another machine:** `data/` is not tracked, so copy `data/processed/*.parquet` (or run `fm-data build`); the
@@ -229,6 +244,10 @@ uv run fm-report                                             # tables + figures 
   forecast origin (so a run at stride 1 takes hours), with `none` 0.06 / 0.01 s; raising their batch size does not
   help. `--tune` multiplies the cost of every run by about the number of trials (15); for TimesFM / Chronos-2 every
   `context_length` trial predicts all validation origins, so `--val-stride 7` cuts most of their tuning cost at stride 1.
+- **Timings under concurrency.** Runs that share the GPU or the CPU are slower per run. `params.json` records `n_jobs`
+  and, for runs started by `fm-compare`, a `concurrency` block (`peak_runs`, `peak_gpu_runs`, `threads`: the most runs /
+  GPU runs active while it ran). Compare `fit_seconds` / `predict_seconds` only between runs with the same block
+  (`peak_gpu_runs: 1` = the GPU was not shared); the metrics do not depend on it.
 
 ## Notes
 

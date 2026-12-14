@@ -284,3 +284,40 @@ def test_reports_keep_runs_with_and_without_feature_selection_apart(tmp_path):
     assert sorted(runs["feature_selection"]) == [False, True]  # the newest run of each, not just the newest overall
     table = horizon_table(runs, "groundwater", "r2").set_index("feature_selection")
     assert table.loc[False, "h1"] == 0.5 and table.loc[True, "h1"] == 0.7
+
+
+# ---------------------------------------------------------------------------------------------- parallel / concurrent
+def test_parallel_boruta_matches_serial(sframe, scov):
+    """Horizons run in worker processes; the subsampled rows are drawn in the parent, so nothing may change."""
+    fs = feature_selection_config({"feature_selection": {**FAST, "horizons": [1, 2, 3], "max_rows": 900}})
+    assert 900 < len(sframe)  # the rng subsampling path is exercised
+    serial = run_boruta(sframe, scov, RAW_SPEC, fs, 5, 0, n_jobs=1)
+    parallel = run_boruta(sframe, scov, RAW_SPEC, fs, 5, 0, n_jobs=3)
+    assert parallel.per_horizon == serial.per_horizon
+    assert parallel.features == serial.features and parallel.covariates == serial.covariates
+
+
+def test_concurrent_runs_compute_a_selection_once(sframe, scov, cfg, tmp_path, monkeypatch):
+    """Two runs that need the same selection: one computes it, the other waits and reads the cache."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import foundation_models.feature_selection as fsel
+
+    calls = []
+    real = fsel.run_boruta
+
+    def slow(*args, **kwargs):
+        calls.append(1)
+        time.sleep(1.0)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(fsel, "run_boruta", slow)
+    cfg = {**cfg, "feature_selection": FAST}
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(select_features, "synthetic", sframe, scov, cfg, tmp_path) for _ in range(2)]
+        results = [f.result() for f in futures]
+    assert len(calls) == 1
+    assert sorted(r.cached for r in results) == [False, True]
+    assert results[0].features == results[1].features
+    assert not list((tmp_path / "_cache" / "feature_selection").glob("*.tmp"))

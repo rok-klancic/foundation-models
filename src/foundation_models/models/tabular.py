@@ -13,14 +13,22 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 from sklearn.base import RegressorMixin
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from threadpoolctl import threadpool_limits
 
 from foundation_models.features import build_features, horizon_targets
 from foundation_models.models.base import BaseForecaster
+from foundation_models.parallel import n_jobs
+
+
+def _fit_one(pipe: Pipeline, X: pd.DataFrame, y: np.ndarray) -> Pipeline:
+    """Fit one (station, horizon) pipeline; module-level so joblib can ship it to any backend."""
+    return pipe.fit(X, y)
 
 
 class TabularForecaster(BaseForecaster):
@@ -63,18 +71,27 @@ class TabularForecaster(BaseForecaster):
         X = self._features(data)
         targets = horizon_targets(data, self.horizon_max, self.transform)
         self._models = {}
-        for key, mask in self._groups(data).items():
-            models = []
-            for h in range(1, self.horizon_max + 1):
-                y = targets[f"target_h{h}"].to_numpy()
-                # the last h rows of each station have no target yet; gap-filled target days are NaN too
-                ok = mask & ~np.isnan(y)
-                pipe = self._pipeline()
-                if self.select_k and self.select_k > X.shape[1]:
-                    pipe.set_params(select__k="all")
-                pipe.fit(X[ok], y[ok])
-                models.append(pipe)
-            self._models[key] = models
+        groups = self._groups(data)
+        k_all = bool(self.select_k and self.select_k > X.shape[1])
+
+        def jobs():  # lazily, so only the fits in flight hold their row subsets
+            for mask in groups.values():
+                for h in range(1, self.horizon_max + 1):
+                    y = targets[f"target_h{h}"].to_numpy()
+                    # the last h rows of each station have no target yet; gap-filled target days are NaN too
+                    ok = mask & ~np.isnan(y)
+                    pipe = self._pipeline()
+                    if k_all:
+                        pipe.set_params(select__k="all")
+                    yield delayed(_fit_one)(pipe, X[ok], y[ok])
+
+        # The fits are independent and tiny, so run them side by side with one thread each (threads: LightGBM and
+        # numpy release the GIL). Capping the inner libraries at 1 thread, whatever the worker count, makes the
+        # result identical for every ``FM_N_JOBS``.
+        with threadpool_limits(limits=1):
+            fitted = Parallel(n_jobs=n_jobs(), prefer="threads")(jobs())
+        for i, key in enumerate(groups):
+            self._models[key] = fitted[i * self.horizon_max : (i + 1) * self.horizon_max]
         return self
 
     def predict(self, history: pd.DataFrame, origins: pd.DataFrame) -> pd.DataFrame:
@@ -123,7 +140,7 @@ class LightGBMForecaster(TabularForecaster):
             reg_alpha=float(p.get("reg_alpha", 0.0)),
             min_split_gain=float(p.get("min_split_gain", 0.0)),
             max_depth=int(p.get("max_depth", -1)),  # tree size is controlled by num_leaves
-            n_jobs=int(p.get("n_jobs", -1)),
+            n_jobs=int(p.get("n_jobs", 1)),  # the (station, horizon) fits run in parallel instead (FM_N_JOBS)
             random_state=self.seed,
             verbose=-1,
         )

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
+from foundation_models.parallel import ENV_JOBS
 from foundation_models.paths import RESULTS_DIR
 
 
@@ -41,6 +43,11 @@ def run_main(argv: list[str] | None = None) -> None:
     parser.add_argument("--feature-selection", action="store_true", help="Boruta feature selection (see configs/base.yaml)")
     parser.add_argument("--tag", default="", help="suffix for the run folder name")
     parser.add_argument(
+        "--jobs", type=int, default=None,
+        help="CPU workers for the independent small fits (ridge / lightgbm per station and horizon, Boruta per "
+        "horizon); default: env FM_N_JOBS, else all physical cores; 1 = serial. Results do not depend on it",
+    )
+    parser.add_argument(
         "--results-root", type=Path, default=RESULTS_DIR,
         help="where run folders are written (default: results/)",
     )
@@ -50,6 +57,8 @@ def run_main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
+    if args.jobs is not None:
+        os.environ[ENV_JOBS] = str(max(1, args.jobs))
     overrides = list(args.overrides)
     if args.stations:
         overrides.append(f"data.stations=[{','.join(args.stations)}]")
@@ -99,7 +108,21 @@ def compare_main(argv: list[str] | None = None) -> None:
         "so already finished runs are redone; to change one model, edit its configs/models/<model>.yaml)",
     )
     parser.add_argument("--force", action="store_true", help="re-run runs that are already finished")
-    parser.add_argument("--stop-on-error", action="store_true", help="stop at the first failed run")
+    parser.add_argument("--stop-on-error", action="store_true", help="stop at the first failed run (runs already going finish)")
+    parser.add_argument(
+        "--cpu-workers", type=int, default=1,
+        help="runs of naive / ridge / lightgbm active at once (default 1)",
+    )
+    parser.add_argument(
+        "--gpu-workers", type=int, default=0,
+        help="runs of nhits / tft / timesfm / chronos2 active at once, in their own lane next to the CPU one "
+        "(default 0: no GPU lane, every run waits in the CPU lane in order); watch the GPU memory",
+    )
+    parser.add_argument(
+        "--threads-per-run", type=int, default=None,
+        help="threads of every child (OMP / BLAS caps and fit workers); default: the physical cores split between "
+        "the active runs",
+    )
     parser.add_argument("--dry-run", action="store_true", help="only print the runs and their commands")
     args = parser.parse_args(argv)
 
@@ -111,6 +134,7 @@ def compare_main(argv: list[str] | None = None) -> None:
         specs, args.results_root, args.stride, args.stations, args.tune, args.campaign, list(args.overrides),
         force=args.force, stop_on_error=args.stop_on_error, dry_run=args.dry_run,
         feature_selection=args.feature_selection, val_stride=args.val_stride,
+        cpu_workers=args.cpu_workers, gpu_workers=args.gpu_workers, threads_per_run=args.threads_per_run,
     )
     if any(r["status"] == "interrupted" or r["status"].startswith("failed") for r in rows):
         sys.exit(1)

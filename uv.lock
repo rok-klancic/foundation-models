@@ -551,6 +551,7 @@ name = "foundation-models"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "filelock" },
     { name = "folium" },
     { name = "geopy" },
     { name = "joblib" },
@@ -591,6 +592,7 @@ dev = [
 requires-dist = [
     { name = "borutashap-modern", extras = ["lightgbm"], marker = "extra == 'selection'", specifier = ">=1.1" },
     { name = "chronos-forecasting", marker = "extra == 'foundation'", specifier = ">=2.0" },
+    { name = "filelock" },
     { name = "folium" },
     { name = "geopy" },
     { name = "joblib" },

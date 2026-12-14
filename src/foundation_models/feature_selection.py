@@ -23,6 +23,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -31,9 +32,12 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from filelock import FileLock, Timeout
+from joblib import Parallel, delayed
 
 from foundation_models.features import DEFAULT_SPEC, build_features, horizon_targets
 from foundation_models.models.windows import forecast_variables
+from foundation_models.parallel import n_jobs as default_jobs
 from foundation_models.paths import RESULTS_DIR
 
 DEFAULTS: dict[str, Any] = {
@@ -111,6 +115,40 @@ def raw_units(features: list[str], covariates: dict[str, list[str]]) -> dict[str
     return {g: cols for g, cols in out.items() if cols and g in covariates}
 
 
+def _boruta_one(X: pd.DataFrame, y: np.ndarray, fs: dict[str, Any], seed: int) -> list[str]:
+    """BorutaShap on one horizon's rows; returns the accepted columns. Module-level and self-contained (BorutaShap
+    reseeds the global numpy RNG in ``fit``), so it gives the same answer in any worker process."""
+    from BorutaShap import BorutaShap
+    from lightgbm import LGBMRegressor
+
+    estimator = LGBMRegressor(
+        n_estimators=int(fs["estimator"]["n_estimators"]),
+        num_leaves=int(fs["estimator"]["num_leaves"]),
+        random_state=seed,
+        n_jobs=1,  # horizons run side by side instead; one thread each keeps the result machine-independent
+        verbose=-1,
+    )
+    boruta = BorutaShap(
+        model=estimator,
+        importance_measure=fs["importance_measure"],
+        classification=False,
+        percentile=int(fs["percentile"]),
+        pvalue=float(fs["pvalue"]),
+    )
+    # train_or_test="train": the default "test" would shuffle-split the rows of a time series
+    boruta.fit(X=X, y=pd.Series(y), n_trials=int(fs["n_trials"]), random_state=seed,
+               train_or_test="train", verbose=False)
+    accepted = list(boruta.accepted)
+    tentative = list(boruta.tentative)
+    if tentative and fs["tentative_fix"]:
+        with contextlib.redirect_stdout(io.StringIO()):  # it prints every feature it decides on
+            boruta.TentativeRoughFix()
+        accepted = list(boruta.accepted)
+    elif tentative and fs["keep_tentative"]:
+        accepted += tentative
+    return accepted
+
+
 def run_boruta(
     train: pd.DataFrame,
     covariates: dict[str, list[str]],
@@ -118,10 +156,13 @@ def run_boruta(
     fs: dict[str, Any],
     horizon_max: int,
     seed: int,
+    n_jobs: int | None = None,
 ) -> FeatureSelection:
-    """Run BorutaShap on the training frame (one run per horizon) and return the union of accepted features."""
-    from BorutaShap import BorutaShap
-    from lightgbm import LGBMRegressor
+    """Run BorutaShap on the training frame (one run per horizon) and return the union of accepted features.
+
+    The horizons are independent and run in ``n_jobs`` worker processes (default ``FM_N_JOBS``), one thread each;
+    the row subsamples are drawn here, in horizon order, so the result does not depend on ``n_jobs``."""
+    import BorutaShap  # noqa: F401  (fail early, in the parent, if the optional extra is missing)
 
     start = time.time()
     train = train.sort_values(["unique_id", "ds"]).reset_index(drop=True)
@@ -130,41 +171,24 @@ def run_boruta(
     horizons = list(fs["horizons"] or range(1, horizon_max + 1))
     rng = np.random.default_rng(seed)
 
-    accepted_by_h: dict[int, list[str]] = {}
+    tasks = []
     for h in horizons:
         y = targets[f"target_h{h}"].to_numpy()
         rows = np.flatnonzero(~np.isnan(y))
         if len(rows) > fs["max_rows"]:
             rows = np.sort(rng.choice(rows, size=int(fs["max_rows"]), replace=False))
-        X = X_all.iloc[rows].reset_index(drop=True)
-        estimator = LGBMRegressor(
-            n_estimators=int(fs["estimator"]["n_estimators"]),
-            num_leaves=int(fs["estimator"]["num_leaves"]),
-            random_state=seed,
-            n_jobs=-1,
-            verbose=-1,
-        )
-        boruta = BorutaShap(
-            model=estimator,
-            importance_measure=fs["importance_measure"],
-            classification=False,
-            percentile=int(fs["percentile"]),
-            pvalue=float(fs["pvalue"]),
-        )
-        # train_or_test="train": the default "test" would shuffle-split the rows of a time series
-        boruta.fit(X=X, y=pd.Series(y[rows]), n_trials=int(fs["n_trials"]), random_state=seed,
-                   train_or_test="train", verbose=False)
-        accepted = list(boruta.accepted)
-        tentative = list(boruta.tentative)
-        if tentative and fs["tentative_fix"]:
-            with contextlib.redirect_stdout(io.StringIO()):  # it prints every feature it decides on
-                boruta.TentativeRoughFix()
-            accepted = list(boruta.accepted)
-        elif tentative and fs["keep_tentative"]:
-            accepted += tentative
+        tasks.append((X_all.iloc[rows].reset_index(drop=True), y[rows]))
+
+    jobs = max(1, min(len(horizons), default_jobs() if n_jobs is None else n_jobs))
+    # processes, not threads: BorutaShap draws from the global numpy RNG, which threads would share
+    results = Parallel(n_jobs=jobs, backend="loky", inner_max_num_threads=1)(
+        delayed(_boruta_one)(X, y, fs, seed) for X, y in tasks
+    )
+    accepted_by_h: dict[int, list[str]] = {}
+    for h, (X, _), accepted in zip(horizons, tasks, results, strict=True):
         accepted_by_h[h] = [c for c in X_all.columns if c in set(accepted)]
         print(f"[feature selection] h={h}: {len(accepted_by_h[h])}/{X_all.shape[1]} features accepted "
-              f"({len(rows)} rows)")
+              f"({len(X)} rows)")
 
     kept = set().union(*accepted_by_h.values())
     features = [c for c in X_all.columns if c in kept] or [c for c in FALLBACK_FEATURES if c in X_all.columns]
@@ -214,25 +238,41 @@ def select_features(
     key = _cache_key(dataset, train, covariates, spec, fs, horizon_max, seed)
     path = cache_root / "_cache" / "feature_selection" / f"{key}.json"
 
-    if fs["cache"] and path.exists():
-        saved = json.loads(path.read_text())
-        features = saved["features"]
-        return FeatureSelection(
-            features=features,
-            covariates=raw_units(features, covariates),
-            per_horizon={int(h): f for h, f in saved["per_horizon"].items()},
-            n_candidates=saved["n_candidates"],
-            seconds=saved["seconds"],
-            cached=True,
-            key=key,
-        )
+    if not fs["cache"]:
+        sel = run_boruta(train, covariates, spec, fs, horizon_max, seed)
+        sel.key = key
+        return sel
 
-    sel = run_boruta(train, covariates, spec, fs, horizon_max, seed)
-    sel.key = key
-    if fs["cache"]:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(sel.to_dict(), indent=2))
-    return sel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # One lock per key: a run that needs a selection another run is computing waits and then reads it, instead of
+    # computing it twice. The OS drops the lock when its process dies, so an interrupted run leaves none behind.
+    lock = FileLock(path.with_suffix(".lock"))
+    try:
+        lock.acquire(timeout=0)
+    except Timeout:
+        print(f"[feature selection] waiting for another run that computes selection {key} ...", flush=True)
+        lock.acquire()
+    try:
+        if path.exists():
+            saved = json.loads(path.read_text())
+            features = saved["features"]
+            return FeatureSelection(
+                features=features,
+                covariates=raw_units(features, covariates),
+                per_horizon={int(h): f for h, f in saved["per_horizon"].items()},
+                n_candidates=saved["n_candidates"],
+                seconds=saved["seconds"],
+                cached=True,
+                key=key,
+            )
+        sel = run_boruta(train, covariates, spec, fs, horizon_max, seed)
+        sel.key = key
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # write + rename: a reader never sees half a file
+        tmp.write_text(json.dumps(sel.to_dict(), indent=2))
+        os.replace(tmp, path)
+        return sel
+    finally:
+        lock.release()
 
 
 def model_cfg_with_selection(model_cls: type, model_cfg: dict[str, Any], sel: FeatureSelection) -> dict[str, Any]:

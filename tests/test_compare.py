@@ -1,7 +1,14 @@
 """The comparison driver: run planning, resume logic, command construction (no model is run)."""
 
+import csv
+import json
+import re
+import time
+
+import pytest
 import yaml
 
+from foundation_models import compare
 from foundation_models.compare import (
     COVARIATE_SETS,
     MODELS,
@@ -10,9 +17,11 @@ from foundation_models.compare import (
     overrides_for,
     plan_runs,
     run_campaign,
+    thread_budget,
 )
 from foundation_models.config import load_config
 from foundation_models.models.registry import MODEL_NAMES
+from foundation_models.results import new_run_dir, update_params
 
 
 def _spec(model="ridge", cov="obs", dataset="groundwater", stride=7):
@@ -164,3 +173,136 @@ def test_dry_run_marks_finished_runs_and_writes_nothing(tmp_path, capsys):
     assert [r["status"] for r in rows] == ["would-skip", "would-run"]
     assert "fm-run" in capsys.readouterr().out
     assert not (tmp_path / "_logs").exists()
+
+
+# ---------------------------------------------------------------------------------------------- concurrency
+#: stands in for ``fm-run``: logs its start / end time and thread env, sleeps, fails for ``DUMMY_FAIL``'s model
+DUMMY_CHILD = """
+import os, sys, time
+a = sys.argv[1:]
+model = a[a.index('--model') + 1]
+print('START', time.time(), flush=True)
+print('ENV', os.environ.get('OMP_NUM_THREADS'), os.environ.get('FM_N_JOBS'), flush=True)
+time.sleep(float(os.environ.get('DUMMY_SLEEP', '0.6')))
+print('END', time.time(), flush=True)
+sys.exit(3 if model == os.environ.get('DUMMY_FAIL') else 0)
+"""
+
+
+@pytest.fixture
+def dummy_child(monkeypatch):
+    monkeypatch.setattr(compare, "_ENTRY", DUMMY_CHILD)
+    for var in ("OMP_NUM_THREADS", "FM_N_JOBS", "DUMMY_FAIL"):
+        monkeypatch.delenv(var, raising=False)
+
+
+def _log(root, row):
+    """(start, end, omp_threads, fm_n_jobs) a dummy child wrote to its log."""
+    lines = open(row["log"], encoding="utf-8").read().splitlines()
+    start = float(next(line for line in lines if line.startswith("START")).split()[1])
+    end = float(next(line for line in lines if line.startswith("END")).split()[1])
+    omp, jobs = next(line for line in lines if line.startswith("ENV")).split()[1:]
+    return start, end, omp, jobs
+
+
+def _max_overlap(intervals):
+    return max(sum(s <= t < e for s, e in intervals) for t, _ in intervals)
+
+
+def _four_cpu_specs():
+    return plan_runs(["groundwater"], ["ridge", "lightgbm"], ["none", "obs"], 7)
+
+
+def test_thread_budget_splits_the_cores():
+    assert thread_budget(1, 0, 16) == (16, 0)  # a single run gets the machine
+    assert thread_budget(2, 2, 16) == (4, 4)
+    assert thread_budget(3, 0, 12) == (4, 0)
+    assert thread_budget(1, 1, 8) == (4, 4)
+    assert thread_budget(1, 2, 32) == (24, 4)  # GPU runs are capped at 4 threads, the CPU run gets the rest
+    assert thread_budget(2, 1, 2) == (1, 1)  # never below one thread
+    assert thread_budget(2, 2, 16, threads_per_run=3) == (3, 3)
+
+
+def test_runs_overlap_with_two_workers_and_stay_sequential_by_default(tmp_path, dummy_child):
+    specs = _four_cpu_specs()
+    rows = run_campaign(specs, tmp_path, stride=7, cpu_workers=2, threads_per_run=3)
+    assert [(r["model"], r["covariates"]) for r in rows] == [(s.model, s.cov_name) for s in specs]  # spec order
+    assert all(r["status"] == "done" for r in rows)
+    times = [_log(tmp_path, r) for r in rows]
+    assert _max_overlap([(a, b) for a, b, *_ in times]) == 2
+    assert all(t[2:] == ("3", "3") for t in times)  # every child got the thread caps
+
+    rows = run_campaign(specs, tmp_path, stride=7, force=True, campaign="seq")
+    times = [_log(tmp_path, r) for r in rows]
+    assert _max_overlap([(a, b) for a, b, *_ in times]) == 1
+    assert [t[0] for t in times] == sorted(t[0] for t in times)  # in order
+    assert all(t[2] == "None" and int(t[3]) >= 1 for t in times)  # alone: no thread caps, only the fit workers
+
+
+def test_status_csv_has_one_header_and_one_row_per_run(tmp_path, dummy_child):
+    run_campaign(_four_cpu_specs(), tmp_path, stride=7, cpu_workers=3)
+    text = (tmp_path / "_logs" / "cmp" / "status.csv").read_text(encoding="utf-8")
+    assert text.count("finished,dataset,model") == 1
+    assert len(list(csv.DictReader(text.splitlines()))) == 4
+
+
+def test_gpu_models_get_their_own_lane_only_when_asked(tmp_path, dummy_child, capsys):
+    specs = plan_runs(["groundwater"], ["ridge", "nhits", "tft"], ["none"], 7)
+    run_campaign(specs, tmp_path, stride=7, dry_run=True, gpu_workers=1, cpu_workers=2)
+    out = capsys.readouterr().out
+    assert "ridge/none: would-run [cpu lane]" in out and "nhits/none: would-run [gpu lane]" in out
+    assert "cpu lane: 1 x" in out and "gpu lane: 1 x" in out  # lanes are sized to what there is to do
+    run_campaign(specs, tmp_path, stride=7, dry_run=True)
+    assert "[gpu lane]" not in capsys.readouterr().out
+
+    rows = run_campaign(specs, tmp_path, stride=7, cpu_workers=1, gpu_workers=2)
+    times = {r["model"]: _log(tmp_path, r) for r in rows}
+    # the cpu run (ridge) overlaps the gpu runs, the two gpu runs overlap each other
+    assert _max_overlap([(a, b) for a, b, *_ in times.values()]) == 3
+
+
+def test_concurrent_runs_record_how_many_shared_the_machine(tmp_path, dummy_child):
+    spec = plan_runs(["groundwater"], ["ridge"], ["none"], 7)[0]
+    run = tmp_path / spec.dataset / spec.model / f"20260101-000000_{spec.tag}"
+    run.mkdir(parents=True)
+    (run / "params.json").write_text(json.dumps({"fit_seconds": 1.0}), encoding="utf-8")
+    update_params(run, {"concurrency": {"peak_runs": 2, "peak_gpu_runs": 2, "threads": 4}})
+    saved = json.loads((run / "params.json").read_text(encoding="utf-8"))
+    assert saved == {"fit_seconds": 1.0, "concurrency": {"peak_runs": 2, "peak_gpu_runs": 2, "threads": 4}}
+    assert not list(run.glob("*.tmp"))
+
+
+def test_stop_on_error_starts_nothing_new(tmp_path, dummy_child, monkeypatch):
+    monkeypatch.setenv("DUMMY_FAIL", "ridge")
+    specs = _four_cpu_specs()  # ridge none, ridge obs, lightgbm none, lightgbm obs
+    rows = run_campaign(specs, tmp_path, stride=7, stop_on_error=True)
+    assert [r["status"] for r in rows] == ["failed (exit 3)"]
+    rows = run_campaign(specs, tmp_path, stride=7, campaign="all")  # without it every run is tried
+    assert [r["status"] for r in rows][:2] == ["failed (exit 3)"] * 2 and len(rows) == 4
+
+
+def test_ctrl_c_stops_the_children_and_records_them_as_interrupted(tmp_path, dummy_child, monkeypatch):
+    monkeypatch.setenv("DUMMY_SLEEP", "60")
+    real_wait, calls = compare.wait, []
+
+    def interrupt_once(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            time.sleep(2.0)  # let the children start
+            raise KeyboardInterrupt
+        return real_wait(*args, **kwargs)
+
+    monkeypatch.setattr(compare, "wait", interrupt_once)
+    start = time.time()
+    rows = run_campaign(_four_cpu_specs(), tmp_path, stride=7, cpu_workers=2)
+    assert time.time() - start < 30  # the 60 s children were stopped, not waited for
+    assert [r["status"] for r in rows] == ["interrupted", "interrupted"]  # the other two never started
+    text = (tmp_path / "_logs" / "cmp" / "status.csv").read_text(encoding="utf-8")
+    assert len(list(csv.DictReader(text.splitlines()))) == 2
+
+
+def test_run_dirs_started_in_the_same_second_do_not_collide(tmp_path):
+    a = new_run_dir("groundwater", "ridge", "t", tmp_path)
+    b = new_run_dir("groundwater", "ridge", "t", tmp_path)
+    assert a != b and a.is_dir() and b.is_dir()
+    assert all(re.fullmatch(r"\d{8}-\d{6}_t", d.name) for d in (a, b))  # still found by find_completed's pattern

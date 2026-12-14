@@ -12,6 +12,8 @@ Each run folder holds::
 from __future__ import annotations
 
 import json
+import os
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,12 +24,30 @@ import yaml
 from foundation_models.paths import RESULTS_DIR
 
 
-def new_run_dir(dataset: str, model: str, tag: str = "", root: Path = RESULTS_DIR) -> Path:
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    name = f"{stamp}_{tag}" if tag else stamp
-    run_dir = Path(root) / dataset / model / name
-    run_dir.mkdir(parents=True, exist_ok=False)
-    return run_dir
+def new_run_dir(dataset: str, model: str, tag: str = "", root: Path = RESULTS_DIR, attempts: int = 10) -> Path:
+    """Create ``<root>/<dataset>/<model>/<stamp>[_<tag>]``. If another process took the same second (two runs of one
+    spec started together), wait for the next second instead of failing after the whole fit."""
+    for attempt in range(attempts):
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        run_dir = Path(root) / dataset / model / (f"{stamp}_{tag}" if tag else stamp)
+        try:
+            run_dir.mkdir(parents=True, exist_ok=False)
+            return run_dir
+        except FileExistsError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(1.0)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def update_params(run_dir: Path, extra: dict[str, Any]) -> None:
+    """Add keys to a finished run's ``params.json`` (atomic replace; the metrics files are not touched)."""
+    path = Path(run_dir) / "params.json"
+    params = json.loads(path.read_text(encoding="utf-8"))
+    params.update(extra)
+    tmp = path.with_name(f"params.json.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(params, indent=2, default=str), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def save_run(

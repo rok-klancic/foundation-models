@@ -18,6 +18,7 @@ from foundation_models.feature_selection import (
     select_features,
 )
 from foundation_models.models.registry import get_model_class
+from foundation_models.parallel import n_jobs
 from foundation_models.paths import RESULTS_DIR
 from foundation_models.results import new_run_dir, save_run
 from foundation_models.splits import build_protocol, restrict_to_windows
@@ -112,6 +113,7 @@ def run_experiment(
             **({"final_steps": steps_info["final_steps"], "final_steps_source": steps_info["source"]} if steps_info else {}),
             "fit_seconds": round(fit_seconds, 2),
             "predict_seconds": round(predict_seconds, 2),
+            "n_jobs": n_jobs(),  # CPU workers of the parallel fits (FM_N_JOBS); timings depend on it
             "n_stations": int(n_stations),
             "n_val_origins": int(len(protocol.val_origins)),
             "n_test_origins": int(len(protocol.test_origins)),
