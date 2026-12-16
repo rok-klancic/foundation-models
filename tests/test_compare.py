@@ -86,6 +86,52 @@ def test_runs_saved_before_feature_selection_still_count_as_finished(tmp_path):
     assert find_completed(tmp_path, spec, enabled) is None
 
 
+def test_fastener_campaign_runs_only_the_models_with_engineered_features_and_is_tagged_fsf():
+    specs = plan_runs(stride=7, campaign="x", fs_method="fastener")  # implies feature_selection
+    assert {s.model for s in specs} == {"ridge", "lightgbm"}
+    assert all(s.tag.endswith("_fsf") for s in specs)
+    assert {s.cov_name for s in specs} == set(COVARIATE_SETS)  # the engineered models have features even without covariates
+    assert plan_runs(tune=True, fs_method="fastener")[0].tag.endswith("_tuned_fsf")
+    # Boruta keeps its tag and its matrix, also when named explicitly
+    boruta = plan_runs(stride=7, campaign="x", fs_method="boruta_shap")
+    assert [(s.model, s.tag) for s in boruta] == [(s.model, s.tag) for s in plan_runs(stride=7, campaign="x", feature_selection=True)]
+    assert all(s.tag.endswith("_fs") for s in boruta)
+
+
+def test_fs_method_override():
+    spec = _spec(cov="obs")
+    out = overrides_for(spec, 7, fs_method="fastener")
+    assert "feature_selection.enabled=true" in out and "feature_selection.method=fastener" in out
+    cfg = load_config("groundwater", "ridge", out)
+    assert cfg["feature_selection"]["enabled"] is True and cfg["feature_selection"]["method"] == "fastener"
+    assert not any("method" in o for o in overrides_for(spec, 7, feature_selection=True))  # default: no override
+    assert load_config("groundwater", "ridge")["feature_selection"]["method"] == "boruta_shap"
+
+
+def test_boruta_runs_saved_before_the_fastener_section_still_count_as_finished(tmp_path):
+    spec = next(s for s in plan_runs(["groundwater"], ["ridge"], ["obs"], 7, feature_selection=True))
+    cfg = load_config("groundwater", "ridge", overrides_for(spec, 7, feature_selection=True))
+    legacy = {**cfg, "tag": spec.tag, "feature_selection": {k: v for k, v in cfg["feature_selection"].items() if k != "fastener"}}
+    run = _make_run(tmp_path, spec, "20260101-000000", legacy)
+    assert find_completed(tmp_path, spec, cfg) == run  # the new FASTENER defaults do not make it "changed"
+    # ... but a Boruta setting still does, and so does the method
+    changed = load_config("groundwater", "ridge", overrides_for(spec, 7, feature_selection=True, extra=["feature_selection.n_trials=5"]))
+    assert find_completed(tmp_path, spec, changed) is None
+    fastener = load_config("groundwater", "ridge", overrides_for(spec, 7, fs_method="fastener"))
+    assert find_completed(tmp_path, spec, fastener) is None
+
+
+def test_fastener_settings_make_a_fastener_run_stale(tmp_path):
+    spec = next(s for s in plan_runs(["groundwater"], ["ridge"], ["obs"], 7, fs_method="fastener"))
+    cfg = load_config("groundwater", "ridge", overrides_for(spec, 7, fs_method="fastener"))
+    run = _make_run(tmp_path, spec, "20260101-000000", {**cfg, "tag": spec.tag})
+    assert find_completed(tmp_path, spec, cfg) == run
+    changed = load_config(
+        "groundwater", "ridge", overrides_for(spec, 7, fs_method="fastener", extra=["feature_selection.fastener.pareto_tolerance=0.05"])
+    )
+    assert find_completed(tmp_path, spec, changed) is None
+
+
 def test_run_args_and_overrides():
     spec = _spec(cov="obs_fc")
     overrides = overrides_for(spec, 7, ["85065", "85064"], tune=True, extra=["split.test_len=180"])

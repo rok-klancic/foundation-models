@@ -1,4 +1,11 @@
-"""Boruta feature selection (BorutaShap) shared by every model family.
+"""Feature selection shared by every model family: Boruta (BorutaShap, default) or FASTENER (ridge / lightgbm).
+
+FASTENER (``feature_selection.method: fastener``, vendored in ``third_party/fastener``) is a genetic *wrapper*
+search: per horizon it looks for the best subset of every size by fitting the model itself (its own pipeline, ridge or
+lightgbm) on the training rows and scoring on a chronological tail of the training window, then keeps the smallest
+subset within a tolerance of the best score and unions the horizons. Because the score comes from the model, the
+selection is per model (it is not shared between ridge and lightgbm) and only applies to the models that build
+engineered features. See :func:`run_fastener`.
 
 Boruta runs once per (dataset, covariate set, split, model family) on the **training window only**, with a
 LightGBM regressor and SHAP importances (``borutashap-modern``). It fits one direct-forecast target per horizon
@@ -25,6 +32,8 @@ import io
 import json
 import os
 import re
+import shutil
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,7 +63,22 @@ DEFAULTS: dict[str, Any] = {
     "keep_tentative": False,  # without tentative_fix: keep (True) or drop (False) tentative features
     "estimator": {"n_estimators": 200, "num_leaves": 31},
     "cache": True,
+    # FASTENER only (method "fastener"); see configs/base.yaml
+    "fastener": {
+        "number_of_rounds": 100,
+        "max_model_fits": 3000,
+        "pool_size": 3,
+        "mutation_prob": None,  # None = 1 / n_features
+        "val_tail_days": 365,
+        "pareto_tolerance": 0.0,
+        "search_params": {"lightgbm": {"n_estimators": 100}},
+        "keep_logs": False,
+    },
 }
+METHODS = ("boruta_shap", "fastener")
+#: settings that only one method reads; left out of the other method's cache key so they cannot invalidate it
+_BORUTA_ONLY = ("importance_measure", "n_trials", "percentile", "pvalue", "tentative_fix", "keep_tentative", "estimator")
+_FASTENER_ONLY = ("fastener",)
 
 #: Feature spec of the selection for models that take raw covariates (N-HiTS, TFT, TimesFM, Chronos-2): the target
 #: level, the raw observed / forecast columns and the calendar, with no lags, rolling means or target differences
@@ -72,9 +96,12 @@ class FeatureSelection:
     seconds: float = 0.0
     cached: bool = False
     key: str = ""
+    method: str = "boruta_shap"
+    details: dict[str, Any] = field(default_factory=dict)  # method-specific, per horizon (FASTENER: the Pareto front)
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "method": self.method,
             "features": self.features,
             "covariates": self.covariates,
             "per_horizon": {str(h): f for h, f in self.per_horizon.items()},
@@ -83,6 +110,7 @@ class FeatureSelection:
             "seconds": round(self.seconds, 2),
             "cached": self.cached,
             "key": self.key,
+            "details": self.details,
         }
 
     def summary(self) -> str:
@@ -94,7 +122,14 @@ class FeatureSelection:
 def feature_selection_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """The ``feature_selection`` section of ``cfg`` over the defaults (so partial or missing sections work)."""
     section = cfg.get("feature_selection") or {}
-    return {**DEFAULTS, **section, "estimator": {**DEFAULTS["estimator"], **(section.get("estimator") or {})}}
+    fs = {
+        **DEFAULTS, **section,
+        "estimator": {**DEFAULTS["estimator"], **(section.get("estimator") or {})},
+        "fastener": {**DEFAULTS["fastener"], **(section.get("fastener") or {})},
+    }
+    if fs["method"] not in METHODS:
+        raise ValueError(f"feature_selection.method must be one of {METHODS}, not {fs['method']!r}")
+    return fs
 
 
 def raw_units(features: list[str], covariates: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -201,19 +236,194 @@ def run_boruta(
     )
 
 
+def pareto_choice(scores: dict[int, float], tolerance: float) -> int:
+    """Size of the smallest subset whose score is within ``tolerance`` (relative) of the best one.
+
+    ``scores`` maps subset size -> score of the best subset of that size on FASTENER's Pareto front, higher is
+    better (FASTENER negates errors, so a score is ``-RMSE``): a size qualifies if
+    ``score >= best - tolerance * |best|``. ``tolerance=0`` gives the size of the best subset (the smallest, on ties).
+    """
+    if not scores:
+        raise ValueError("empty Pareto front")
+    best = max(scores.values())
+    threshold = best - tolerance * abs(best)
+    return min(size for size, score in scores.items() if score >= threshold)
+
+
+def _fastener_one(
+    X_fit: np.ndarray, y_fit: np.ndarray, X_eval: np.ndarray, y_eval: np.ndarray, proto: Any,
+    fs: dict[str, Any], seed: int,
+) -> tuple[list[int], dict[str, Any]]:
+    """FASTENER on one horizon's rows; returns the chosen column indices and a description of the Pareto front.
+
+    Module-level and self-contained so it gives the same answer in any worker process. FASTENER draws from numpy's
+    *global* RNG (``Config`` seeds it), so the caller's state is saved and restored: a serial run in the parent
+    process must not disturb it. Its log folder is a fresh directory that FASTENER creates itself and that is removed
+    afterwards (it holds a pickle of the optimizer, training rows included).
+    """
+    from foundation_models import fastener_support as fsup
+
+    opts = fs["fastener"]
+    n = X_fit.shape[1]
+    root = Path(tempfile.mkdtemp(prefix="fastener_"))
+    rng_state = np.random.get_state()
+    try:
+        config = fsup.Config(
+            output_folder=str(root / "run"),  # absolute (FASTENER prefixes "log/" to a relative one) and not yet there
+            random_seed=seed,
+            number_of_rounds=int(opts["number_of_rounds"]),
+            max_model_fits=None if opts["max_model_fits"] is None else int(opts["max_model_fits"]),
+            dump_generation_logs=False,
+        )
+        optimizer = fsup.EntropyOptimizer(
+            fsup.CloneFactory(proto), X_fit, y_fit, fsup.Evaluator(X_eval, y_eval, "rmse"), n,
+            fsup.RandomEveryoneWithEveryone(
+                pool_size=int(opts["pool_size"]), mating_strategy=fsup.RegressionMating(seed=seed)
+            ),
+            fsup.RandomFlipMutationStrategy(float(opts["mutation_prob"] or 1.0 / n)),
+            initial_genes=[[i] for i in range(n)],
+            config=config,
+        )
+        with contextlib.redirect_stdout(io.StringIO()):  # it prints every round
+            optimizer.mainloop()
+    finally:
+        np.random.set_state(rng_state)
+        if opts["keep_logs"]:
+            print(f"[feature selection] FASTENER log kept in {root}")
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+
+    front = optimizer.pareto_front
+    scores = {int(size): float(item.result.score) for size, item in front.items()}
+    size = pareto_choice(scores, float(opts["pareto_tolerance"]))
+    chosen = [int(i) for i in np.flatnonzero(front[size].genes)]
+    return chosen, {
+        "size": size,
+        "rmse": -scores[size],
+        "best_rmse": -max(scores.values()),
+        "front": {str(s): -v for s, v in sorted(scores.items())},  # subset size -> validation RMSE
+        "model_fits": int(optimizer.model_fits),
+        "stop_reason": optimizer.stop_reason,
+        "n_fit_rows": int(len(y_fit)),
+        "n_eval_rows": int(len(y_eval)),
+    }
+
+
+def _subsample(rows: np.ndarray, size: int, rng: np.random.Generator) -> np.ndarray:
+    return np.sort(rng.choice(rows, size=size, replace=False)) if len(rows) > size else rows
+
+
+def run_fastener(
+    train: pd.DataFrame,
+    covariates: dict[str, list[str]],
+    spec: dict[str, Any] | None,
+    fs: dict[str, Any],
+    horizon_max: int,
+    seed: int,
+    proto: Any,
+    n_jobs: int | None = None,
+) -> FeatureSelection:
+    """FASTENER on the training frame (one search per horizon) and the union of the chosen features.
+
+    ``proto`` is the unfitted estimator of the model being selected for (its own pipeline: scaler + ridge, or
+    lightgbm); every candidate subset is scored by fitting a copy of it. Per horizon the pooled training rows are
+    split chronologically per station: the last ``fastener.val_tail_days`` days are the scoring set and the rows
+    whose target day falls inside it (the last ``h`` days before it) are left out of the fit, so nothing leaks.
+    Both sets are subsampled to ``max_rows`` in the parent, in horizon order, so the result does not depend on
+    ``n_jobs``. Horizons run in worker processes with one thread each, like :func:`run_boruta`.
+    """
+    import foundation_models.fastener_support  # noqa: F401  (fail early, in the parent, if FASTENER cannot be imported)
+
+    start = time.time()
+    tail = int(fs["fastener"]["val_tail_days"])
+    train = train.sort_values(["unique_id", "ds"]).reset_index(drop=True)
+    X_all = build_features(train, covariates, spec)
+    targets = horizon_targets(train, horizon_max, fs["target_transform"])
+    horizons = list(fs["horizons"] or range(1, horizon_max + 1))
+    rng = np.random.default_rng(seed)
+    age = (train.groupby("unique_id")["ds"].transform("max") - train["ds"]).dt.days.to_numpy()  # days before the end
+
+    tasks = []
+    for h in horizons:
+        y = targets[f"target_h{h}"].to_numpy()
+        known = ~np.isnan(y)
+        fit_rows = np.flatnonzero(known & (age >= tail + h))
+        eval_rows = np.flatnonzero(known & (age < tail))
+        if len(fit_rows) == 0 or len(eval_rows) == 0:
+            raise ValueError(
+                f"FASTENER horizon {h}: {len(fit_rows)} fit rows and {len(eval_rows)} scoring rows; the training "
+                f"window is too short for fastener.val_tail_days={tail}"
+            )
+        fit_rows, eval_rows = (_subsample(r, int(fs["max_rows"]), rng) for r in (fit_rows, eval_rows))
+        tasks.append((
+            X_all.iloc[fit_rows].to_numpy(float), y[fit_rows], X_all.iloc[eval_rows].to_numpy(float), y[eval_rows],
+        ))
+
+    jobs = max(1, min(len(horizons), default_jobs() if n_jobs is None else n_jobs))
+    results = Parallel(n_jobs=jobs, backend="loky", inner_max_num_threads=1)(
+        delayed(_fastener_one)(*task, proto, fs, seed) for task in tasks
+    )
+    columns = list(X_all.columns)
+    accepted_by_h: dict[int, list[str]] = {}
+    details: dict[str, Any] = {}
+    for h, (chosen, info) in zip(horizons, results, strict=True):
+        accepted_by_h[h] = [columns[i] for i in chosen]
+        details[str(h)] = info
+        print(f"[feature selection] h={h}: {len(chosen)}/{len(columns)} features chosen by FASTENER "
+              f"(RMSE {info['rmse']:.4f}, best {info['best_rmse']:.4f}; {info['model_fits']} fits, "
+              f"{info['stop_reason']})")
+
+    kept = set().union(*accepted_by_h.values())
+    features = [c for c in columns if c in kept] or [c for c in FALLBACK_FEATURES if c in columns]
+    return FeatureSelection(
+        features=features,
+        covariates=raw_units(features, covariates),
+        per_horizon=accepted_by_h,
+        n_candidates=len(columns),
+        seconds=time.time() - start,
+        method="fastener",
+        details=details,
+    )
+
+
+def _search_prototype(
+    model_cls: type, cfg: dict[str, Any], covariates: dict[str, list[str]], horizon_max: int, seed: int,
+    fs: dict[str, Any],
+) -> tuple[Any, dict[str, Any]]:
+    """The unfitted estimator FASTENER scores subsets with, and the parameters it was built from.
+
+    It is the model's own pipeline (``TabularForecaster._pipeline``: scaler + regressor) with the model's configured
+    parameters, plus the cheaper ``fastener.search_params`` of that model for the search only, and without
+    ``select_k`` (the selection replaces it). Selection runs before tuning, so these are the untuned parameters."""
+    params = {
+        **(cfg.get("model", {}).get("params") or {}),
+        **(fs["fastener"]["search_params"].get(model_cls.name) or {}),
+        "select_k": None,
+    }
+    return model_cls({"params": params}, horizon_max, covariates, seed)._pipeline(), params
+
+
 def _cache_key(
     dataset: str, train: pd.DataFrame, covariates: dict[str, list[str]], spec: dict[str, Any] | None,
-    fs: dict[str, Any], horizon_max: int, seed: int,
+    fs: dict[str, Any], horizon_max: int, seed: int, extra: dict[str, Any] | None = None,
 ) -> str:
+    """Hash of everything the selection depends on. Each method leaves out the other's settings (so they cannot
+    invalidate its cache; a Boruta key is the same as before FASTENER existed); ``extra`` carries what a method
+    needs beyond the config (FASTENER: the model and the parameters it is searched with)."""
     span = train.groupby("unique_id")["ds"].agg(["min", "max", "size"])
+    other = _FASTENER_ONLY if fs["method"] == "boruta_shap" else _BORUTA_ONLY
+    fs_key = {k: v for k, v in fs.items() if k not in ("enabled", "cache", *other)}
+    if fs["method"] == "fastener":
+        fs_key["fastener"] = {k: v for k, v in fs["fastener"].items() if k not in ("keep_logs", "search_params")}
     payload = {
         "dataset": dataset,
         "stations": {uid: [str(r["min"]), str(r["max"]), int(r["size"])] for uid, r in span.iterrows()},
         "covariates": covariates,
         "spec": {**DEFAULT_SPEC, **(spec or {})},
-        "fs": {k: v for k, v in fs.items() if k not in ("enabled", "cache")},
+        "fs": fs_key,
         "horizon_max": horizon_max,
         "seed": seed,
+        **({"extra": extra} if extra else {}),
     }
     return hashlib.sha1(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
@@ -225,21 +435,41 @@ def select_features(
     cfg: dict[str, Any],
     cache_root: Path = RESULTS_DIR,
     engineered: bool = True,
+    model_cls: type | None = None,
 ) -> FeatureSelection:
-    """Boruta selection for ``cfg`` on the training frame, read from / written to the on-disk cache.
+    """Selection (``feature_selection.method``) for ``cfg`` on the training frame, read from / written to the cache.
 
     ``engineered=True`` (Ridge, LightGBM) selects among the model's own engineered features (its ``features``
     spec: lags, rolling means, ...). ``engineered=False`` (models that take raw covariates) selects among the
     raw columns only (``RAW_SPEC``). The spec is part of the cache key, so the two kinds never share an entry.
+
+    Boruta is shared by every model of a family. FASTENER scores subsets with the model itself, so it needs
+    ``model_cls`` (a model with engineered features), and its cache entry is per model and parameters.
     """
     fs = feature_selection_config(cfg)
     spec = cfg.get("model", {}).get("features") if engineered else RAW_SPEC
     horizon_max, seed = cfg["horizon_max"], cfg["seed"]
-    key = _cache_key(dataset, train, covariates, spec, fs, horizon_max, seed)
+
+    proto, extra = None, None
+    if fs["method"] == "fastener":
+        if not (engineered and getattr(model_cls, "engineered_features", False)):
+            raise ValueError(
+                "feature_selection.method=fastener selects for one model at a time and only applies to the models "
+                f"with engineered features (ridge, lightgbm), not to {getattr(model_cls, 'name', model_cls)!r}"
+            )
+        proto, params = _search_prototype(model_cls, cfg, covariates, horizon_max, seed, fs)
+        extra = {"model": model_cls.name, "params": params}
+
+    def compute() -> FeatureSelection:
+        if proto is not None:
+            return run_fastener(train, covariates, spec, fs, horizon_max, seed, proto)
+        return run_boruta(train, covariates, spec, fs, horizon_max, seed)
+
+    key = _cache_key(dataset, train, covariates, spec, fs, horizon_max, seed, extra)
     path = cache_root / "_cache" / "feature_selection" / f"{key}.json"
 
     if not fs["cache"]:
-        sel = run_boruta(train, covariates, spec, fs, horizon_max, seed)
+        sel = compute()
         sel.key = key
         return sel
 
@@ -264,8 +494,10 @@ def select_features(
                 seconds=saved["seconds"],
                 cached=True,
                 key=key,
+                method=saved.get("method", "boruta_shap"),  # entries written before FASTENER have neither field
+                details=saved.get("details", {}),
             )
-        sel = run_boruta(train, covariates, spec, fs, horizon_max, seed)
+        sel = compute()
         sel.key = key
         tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # write + rename: a reader never sees half a file
         tmp.write_text(json.dumps(sel.to_dict(), indent=2))

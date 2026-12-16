@@ -51,18 +51,20 @@ def run_experiment(
 
     start = time.time()
 
-    # Boruta feature selection, fitted on the training window only (so it never sees validation or test
-    # rows) and shared through an on-disk cache by every model with the same dataset and covariate set.
+    # Feature selection (Boruta, or FASTENER per model), fitted on the training window only (so it never sees
+    # validation or test rows) and cached on disk: Boruta is shared by every model with the same dataset and
+    # covariate set, a FASTENER selection belongs to one model.
     # ``selected_features`` goes to the model only, not into the saved config.
     selection = None
     if feature_selection_config(cfg)["enabled"] and model_cls.uses_features and (
         covariates or model_cls.engineered_features
     ):
         selection = select_features(
-            dataset, protocol.train, covariates, cfg, cache_root=results_root, engineered=model_cls.engineered_features
+            dataset, protocol.train, covariates, cfg, cache_root=results_root, engineered=model_cls.engineered_features,
+            model_cls=model_cls,
         )
         covariates = selection.covariates
-        print(f"[{dataset}/{model}] Boruta: {selection.summary()}")
+        print(f"[{dataset}/{model}] {selection.method}: {selection.summary()}")
 
     def with_selection(model_cfg: dict) -> dict:
         return model_cfg_with_selection(model_cls, model_cfg, selection) if selection else copy.deepcopy(model_cfg)

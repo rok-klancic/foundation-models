@@ -46,7 +46,8 @@ src/foundation_models/
   paths.py config.py              repo-anchored paths, YAML loading + overrides
   data/                           sources, stations, weather, forecasts, build, load
   features.py                     run-time lag/rolling features (tabular models only)
-  feature_selection.py            Boruta (BorutaShap) feature selection, shared by every model
+  feature_selection.py            Boruta (BorutaShap) or FASTENER feature selection
+  fastener_support.py             glue to the vendored FASTENER (third_party/fastener)
   splits.py evaluation.py         protocol and metrics, shared by every model
   models/                         base interface, registry, tabular, neural, timesfm, chronos, naive
   tuning.py runner.py results.py reporting.py cli.py
@@ -169,6 +170,31 @@ the result in `feature_selection.json` and `params.json` (`n_features_selected`,
 a LightGBM proxy: for the deep and foundation models it ranks raw covariates by usefulness for a LightGBM forecaster,
 not for the model that finally uses them.
 
+#### FASTENER (ridge, lightgbm)
+
+`--fs-method fastener` (or `--set feature_selection.enabled=true feature_selection.method=fastener`) selects with
+[FASTENER](https://github.com/E3-JSI/FASTENER) instead, a genetic *wrapper* search that scores candidate subsets by
+fitting the model itself. It is vendored in `third_party/fastener/` (MIT, pinned commit in `SOURCE.md`; no install
+step, `FM_FASTENER_DIR` points to another checkout) and applies to the models with engineered features only:
+ridge and lightgbm. For each horizon:
+
+1. the pooled training rows are split chronologically per station: the last `fastener.val_tail_days` (365) days
+   score the subsets, the rows before them (minus the last `h` days, whose target falls in the tail) train them, so
+   the validation and test windows are still never seen;
+2. FASTENER searches the best subset of every size, fitting the model's own pipeline (scaler + ridge, or lightgbm
+   with the cheaper `fastener.search_params`) and scoring by RMSE on the tail, within `fastener.max_model_fits`
+   (3000) distinct subsets and `number_of_rounds` generations;
+3. from its Pareto front (best subset per size) the **smallest subset whose RMSE is within `pareto_tolerance`
+   of the best** is kept (default `0`: the best-scoring subset, the smallest of any tied; `0.01` accepts 1 % worse
+   for a smaller set); the horizons are unioned, as with Boruta.
+
+Because the score comes from the model, the selection is **per model** (one search for ridge, one for lightgbm,
+cached in `results/_cache/feature_selection/` by model and parameters), not shared like Boruta's. It runs before
+tuning, so it uses the configured (untuned) parameters; the search is pooled over stations, as Boruta's is. The
+run records `method` and, per horizon, the whole front (`{subset size: RMSE}`), the chosen size and the number of
+fits in `feature_selection.json`. `fm-compare --fs-method fastener` runs only ridge and lightgbm (tag suffix `_fsf`),
+and `fm-report` lists Boruta, FASTENER and no-selection runs as separate rows (column `fs_method`).
+
 ### Results
 
 `fm-run` writes `results/<dataset>/<model>/<timestamp>[_tag]/`: `config.yaml` (merged config used),
@@ -207,6 +233,7 @@ uv run fm-compare --dry-run --stride 7                       # list the runs and
 uv run fm-compare --stride 7                                 # run everything
 uv run fm-compare --models tft --datasets groundwater        # a subset (also --covariates, --stations)
 uv run fm-compare --stride 7 --feature-selection             # the same with Boruta (tag `_fs`; skips naive and the runs it cannot change)
+uv run fm-compare --stride 7 --fs-method fastener            # FASTENER for ridge / lightgbm only (tag `_fsf`)
 uv run fm-compare --stride 1 --val-stride 7 --tune --feature-selection   # test on every day, tune on every 7th origin (tag `_s1_v7_..`)
 uv run fm-compare --stride 7 --cpu-workers 2 --gpu-workers 2   # several runs at once (see "Concurrent runs")
 uv run fm-report                                             # tables + figures from the finished runs

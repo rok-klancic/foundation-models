@@ -82,14 +82,19 @@ def plan_runs(
     campaign: str = "cmp",
     feature_selection: bool = False,
     val_stride: int | None = None,
+    fs_method: str | None = None,
 ) -> list[RunSpec]:
     """All runs of a campaign (default: everything). ``naive`` ignores covariates, so it only runs with ``none``.
 
     With ``feature_selection`` the runs that Boruta cannot change are left out: ``naive``, and the ``none``
     covariate set of the models that only use raw covariates (they would repeat the run without selection).
+    ``fs_method="fastener"`` (implies ``feature_selection``) keeps only ``ENGINEERED_MODELS`` (FASTENER selects for
+    ridge / lightgbm only) and tags the runs ``_fsf`` instead of ``_fs``.
 
     ``val_stride`` (``split.val_origin_stride``, the stride of the validation origins that score tuning trials) is
     part of the tag when it differs from ``stride``."""
+    feature_selection = feature_selection or fs_method is not None
+    fastener = fs_method == "fastener"
     specs = []
     stride_tag = f"s{stride}" + (f"_v{val_stride}" if val_stride and val_stride != stride else "")
     for dataset in datasets or DATASETS:
@@ -99,14 +104,17 @@ def plan_runs(
                     continue
                 if feature_selection and (model == "naive" or (cov == "none" and model not in ENGINEERED_MODELS)):
                     continue
-                tag = f"{campaign}_{stride_tag}_{cov}" + ("_tuned" if tune else "") + ("_fs" if feature_selection else "")
+                if fastener and model not in ENGINEERED_MODELS:
+                    continue
+                fs_tag = "_fsf" if fastener else "_fs" if feature_selection else ""
+                tag = f"{campaign}_{stride_tag}_{cov}" + ("_tuned" if tune else "") + fs_tag
                 specs.append(RunSpec(dataset, model, cov, tuple(COVARIATE_SETS[cov]), tag))
     return specs
 
 
 def overrides_for(
     spec: RunSpec, stride: int, stations: list[str] | None = None, tune: bool = False, extra: list[str] | None = None,
-    feature_selection: bool = False, val_stride: int | None = None,
+    feature_selection: bool = False, val_stride: int | None = None, fs_method: str | None = None,
 ) -> list[str]:
     """The ``--set`` values of a run (also used to compute the config the run is expected to have)."""
     out = [f"model.covariates=[{','.join(spec.covariates)}]", f"split.origin_stride={stride}"]
@@ -116,8 +124,10 @@ def overrides_for(
         out.append(f"data.stations=[{','.join(stations)}]")
     if tune:
         out.append("tuning.enabled=true")
-    if feature_selection:
+    if feature_selection or fs_method is not None:
         out.append("feature_selection.enabled=true")
+    if fs_method is not None:
+        out.append(f"feature_selection.method={fs_method}")
     out.extend(extra or [])
     return out
 
@@ -137,9 +147,13 @@ def _comparable(cfg: dict[str, Any], tuned: bool) -> dict[str, Any]:
     if cfg.get("split", {}).get("val_origin_stride") is None:
         # unset = same stride as the test origins; runs saved before the key existed lack it
         cfg.get("split", {}).pop("val_origin_stride", None)
-    if not (cfg.get("feature_selection") or {}).get("enabled"):
+    selection = cfg.get("feature_selection") or {}
+    if not selection.get("enabled"):
         # a disabled selection changes nothing, so its settings (and runs saved before the section existed) are ignored
         cfg.pop("feature_selection", None)
+    elif selection.get("method", "boruta_shap") != "fastener":
+        # the FASTENER settings do not touch a Boruta run (and Boruta runs saved before they existed lack them)
+        selection.pop("fastener", None)
     if tuned:  # a tuned run saves the best params in model.params
         cfg.get("model", {}).pop("params", None)
     return cfg
@@ -246,6 +260,7 @@ def run_campaign(
     dry_run: bool = False,
     feature_selection: bool = False,
     val_stride: int | None = None,
+    fs_method: str | None = None,
     cpu_workers: int = 1,
     gpu_workers: int = 0,
     threads_per_run: int | None = None,
@@ -270,7 +285,7 @@ def run_campaign(
 
     # ---- resolve: which runs are finished, which are still to do (in spec order, nothing is started yet)
     for i, spec in enumerate(specs, 1):
-        overrides = overrides_for(spec, stride, stations, tune, extra, feature_selection, val_stride)
+        overrides = overrides_for(spec, stride, stations, tune, extra, feature_selection, val_stride, fs_method)
         expected = load_config(spec.dataset, spec.model, overrides)
         done = None if force else find_completed(results_root, spec, expected, tune)
         label = f"[{i}/{len(specs)}] {spec.dataset}/{spec.model}/{spec.cov_name}"

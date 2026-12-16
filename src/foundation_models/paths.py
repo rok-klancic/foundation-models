@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 # src/foundation_models/paths.py -> repo root is three levels up
@@ -16,6 +17,9 @@ MODELS_DIR = PROJECT_ROOT / "models"
 REFERENCES_DIR = PROJECT_ROOT / "references"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 RESULTS_DIR = PROJECT_ROOT / "results"
+
+#: vendored FASTENER modules (flat imports, not a pip package); ``FM_FASTENER_DIR`` points to another checkout
+FASTENER_DIR = Path(os.environ.get("FM_FASTENER_DIR") or PROJECT_ROOT / "third_party" / "fastener")
 
 SQLITE_PATH = EXTERNAL_DIR / "data.db"
 FORECAST_CSV_DIR = EXTERNAL_DIR / "fcast_data"

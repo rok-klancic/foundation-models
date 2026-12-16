@@ -10,6 +10,9 @@ from pathlib import Path
 from foundation_models.parallel import ENV_JOBS
 from foundation_models.paths import RESULTS_DIR
 
+#: ``feature_selection.METHODS``, repeated here so the parsers do not import pandas / joblib (a test keeps them equal)
+FS_METHODS = ("boruta_shap", "fastener")
+
 
 def data_main(argv: list[str] | None = None) -> None:
     """``fm-data build --dataset groundwater|surface_water|all [--regeocode]``"""
@@ -41,6 +44,11 @@ def run_main(argv: list[str] | None = None) -> None:
     parser.add_argument("--stations", nargs="+", help="station ids (default: all stations)")
     parser.add_argument("--tune", action="store_true", help="hyper-parameter search on the validation window")
     parser.add_argument("--feature-selection", action="store_true", help="Boruta feature selection (see configs/base.yaml)")
+    parser.add_argument(
+        "--fs-method", choices=FS_METHODS, default=None,
+        help="feature selection method (implies --feature-selection): boruta_shap (default) | fastener "
+        "(ridge / lightgbm only; selects per model)",
+    )
     parser.add_argument("--tag", default="", help="suffix for the run folder name")
     parser.add_argument(
         "--jobs", type=int, default=None,
@@ -64,8 +72,10 @@ def run_main(argv: list[str] | None = None) -> None:
         overrides.append(f"data.stations=[{','.join(args.stations)}]")
     if args.tune:
         overrides.append("tuning.enabled=true")
-    if args.feature_selection:
+    if args.feature_selection or args.fs_method:
         overrides.append("feature_selection.enabled=true")
+    if args.fs_method:
+        overrides.append(f"feature_selection.method={args.fs_method}")
     if args.tag:
         overrides.append(f"tag={args.tag}")
     run_experiment(args.data, args.model, overrides, results_root=args.results_root)
@@ -100,6 +110,11 @@ def compare_main(argv: list[str] | None = None) -> None:
         "--feature-selection", action="store_true",
         help="Boruta feature selection (tag suffix _fs); skips naive and the covariate-free runs of models without features",
     )
+    parser.add_argument(
+        "--fs-method", choices=FS_METHODS, default=None,
+        help="feature selection method (implies --feature-selection): boruta_shap (default, tag _fs) | fastener "
+        "(tag _fsf; only ridge and lightgbm are run, each with its own selection)",
+    )
     parser.add_argument("--campaign", default="cmp", help="name; part of the run tags and of the log folder")
     parser.add_argument("--results-root", type=Path, default=RESULTS_DIR)
     parser.add_argument(
@@ -128,12 +143,12 @@ def compare_main(argv: list[str] | None = None) -> None:
 
     specs = plan_runs(
         args.datasets, args.models, args.covariates, args.stride, args.tune, args.campaign,
-        feature_selection=args.feature_selection, val_stride=args.val_stride,
+        feature_selection=args.feature_selection, val_stride=args.val_stride, fs_method=args.fs_method,
     )
     rows = run_campaign(
         specs, args.results_root, args.stride, args.stations, args.tune, args.campaign, list(args.overrides),
         force=args.force, stop_on_error=args.stop_on_error, dry_run=args.dry_run,
-        feature_selection=args.feature_selection, val_stride=args.val_stride,
+        feature_selection=args.feature_selection, val_stride=args.val_stride, fs_method=args.fs_method,
         cpu_workers=args.cpu_workers, gpu_workers=args.gpu_workers, threads_per_run=args.threads_per_run,
     )
     if any(r["status"] == "interrupted" or r["status"].startswith("failed") for r in rows):
