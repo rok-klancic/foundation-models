@@ -26,6 +26,7 @@ deep = ["neuralforecast>=3.0"]
 foundation = [
     "timesfm[torch]>=3.0",
     "chronos-forecasting>=2.0",
+    "peft",  # LoRA fine-tuning of Chronos-2 (without it chronos falls back to full fine-tuning)
 ]
 
 [dependency-groups]

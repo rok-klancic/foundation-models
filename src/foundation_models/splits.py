@@ -91,6 +91,26 @@ def build_protocol(df: pd.DataFrame, cfg: dict[str, Any]) -> Protocol:
     )
 
 
+def holdout_origins(
+    data: pd.DataFrame, val_size: int, horizon_max: int, stride: int = 1
+) -> tuple[pd.DataFrame, dict[str, Window]]:
+    """Origins and target windows of the last ``val_size`` rows of every series in ``data``.
+
+    This is the validation window of :func:`build_protocol` seen from ``train_val``: a model that gets
+    ``fit(train_val, val_size=val_len)`` holds these rows out and early-stops on the forecasts over them.
+    """
+    rows: list[tuple[str, pd.Timestamp]] = []
+    windows: dict[str, Window] = {}
+    for uid, g in data.groupby("unique_id", sort=True):
+        dates = pd.DatetimeIndex(g.sort_values("ds")["ds"])
+        n = len(dates)
+        if n <= val_size + horizon_max:
+            raise ValueError(f"Station {uid} has only {n} rows; not enough for val_size={val_size}.")
+        windows[uid] = Window(dates[n - val_size], dates[n - 1])
+        rows.extend((uid, t) for t in make_origins(dates, windows[uid], horizon_max, stride))
+    return pd.DataFrame(rows, columns=["unique_id", "cutoff"]), windows
+
+
 def restrict_to_windows(preds: pd.DataFrame, windows: dict[str, Window]) -> pd.DataFrame:
     """Keep only predictions whose target date ``ds`` falls inside the station's window."""
     start = preds["unique_id"].map({k: w.start for k, w in windows.items()})

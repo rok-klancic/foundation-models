@@ -87,13 +87,23 @@ def compare_main(argv: list[str] | None = None) -> None:
     Runs every (dataset, model, covariate set) as an ``fm-run`` subprocess with the current YAML configs,
     skipping runs that are already finished (same config), and logs each run to its own file.
     """
-    from foundation_models.compare import COVARIATE_SETS, DATASETS, MODELS, plan_runs, run_campaign
+    from foundation_models.compare import (
+        ALL_MODELS,
+        COVARIATE_SETS,
+        DATASETS,
+        MODELS,
+        plan_runs,
+        run_campaign,
+    )
 
     parser = argparse.ArgumentParser(
         prog="fm-compare", description="Run the full model comparison (resumable; one log per run)."
     )
     parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=DATASETS)
-    parser.add_argument("--models", nargs="+", choices=MODELS, default=MODELS)
+    parser.add_argument(
+        "--models", nargs="+", choices=ALL_MODELS, default=MODELS,
+        help="default: every model except the fine-tuned chronos2_lora / chronos2_full (name them to run them)",
+    )
     parser.add_argument(
         "--covariates", nargs="+", choices=list(COVARIATE_SETS), default=list(COVARIATE_SETS),
         help="covariate sets: none | obs (weather_obs) | obs_fc (weather_obs + weather_forecast); naive only runs 'none'",

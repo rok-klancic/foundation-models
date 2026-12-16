@@ -78,8 +78,17 @@ def run_experiment(
     # Models that early-stop are refitted on train + validation for a fixed number of steps: the median
     # stopping step of the best tuning trials, or (untuned) the stopping step of one early-stopped fit that
     # holds the validation window out. The step count goes to the model only, not into the saved config.
+    # Fine-tuned foundation models (``refit_after_early_stop = False``) skip the refit: see below.
     model_cfg = with_selection(cfg["model"])
-    if getattr(model_cls, "early_stopping", False):
+    use_early_stopped = getattr(model_cls, "early_stopping", False) and not getattr(model_cls, "refit_after_early_stop", True)
+    if use_early_stopped:
+        # Fine-tuned foundation models: one fit on the training window that early-stops on the validation window;
+        # the early-stopped model is the final model (no refit on train + validation).
+        forecaster = model_cls(model_cfg, cfg["horizon_max"], covariates, cfg["seed"])
+        forecaster.fit(protocol.train_val, val_size=cfg["split"]["val_len"])
+        steps_info = {"final_steps": int(forecaster.best_step or 0), "source": "early_stop_no_refit"}
+        print(f"[{dataset}/{model}] early-stopped model kept (best step {steps_info['final_steps']}, no refit)")
+    elif getattr(model_cls, "early_stopping", False):
         if not steps_info.get("final_steps"):
             probe = model_cls(model_cfg, cfg["horizon_max"], covariates, cfg["seed"])
             probe.fit(protocol.train_val, val_size=cfg["split"]["val_len"])
@@ -89,8 +98,9 @@ def run_experiment(
         model_cfg["params"] = {**model_cfg.get("params", {}), "max_steps": int(steps_info["final_steps"])}
         print(f"[{dataset}/{model}] refit on train+val for {steps_info['final_steps']} steps ({steps_info['source']})")
 
-    forecaster = model_cls(model_cfg, cfg["horizon_max"], covariates, cfg["seed"])
-    forecaster.fit(protocol.train_val)
+    if not use_early_stopped:
+        forecaster = model_cls(model_cfg, cfg["horizon_max"], covariates, cfg["seed"])
+        forecaster.fit(protocol.train_val)
     fit_seconds = time.time() - start
 
     t0 = time.time()

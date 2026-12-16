@@ -5,7 +5,7 @@ import pytest
 from foundation_models.config import deep_merge, parse_overrides
 from foundation_models.evaluation import PREDICTION_COLUMNS, attach_truth, r2, summarize
 from foundation_models.models.naive import NaiveForecaster
-from foundation_models.splits import build_protocol, restrict_to_windows
+from foundation_models.splits import build_protocol, holdout_origins, restrict_to_windows
 
 
 def test_deep_merge_and_overrides():
@@ -36,6 +36,17 @@ def test_validation_origin_stride_is_separate_from_test_stride(frame, cfg):
         assert (cut.diff().dropna().dt.days == 7).all()
     same = build_protocol(frame, {**cfg, "split": {**cfg["split"], "val_origin_stride": None}})
     assert same.val_origins.equals(base.val_origins)  # None = same as origin_stride
+
+
+def test_holdout_origins_match_the_validation_protocol(frame, cfg):
+    """fit(train_val, val_size=val_len) early-stops on exactly the validation origins / windows of the protocol."""
+    p = build_protocol(frame, cfg)
+    origins, windows = holdout_origins(p.train_val, cfg["split"]["val_len"], cfg["horizon_max"])
+    assert windows == p.val_windows
+    key = lambda df: df.sort_values(["unique_id", "cutoff"]).reset_index(drop=True)  # noqa: E731
+    pd.testing.assert_frame_equal(key(origins), key(p.val_origins))
+    thinned, _ = holdout_origins(p.train_val, cfg["split"]["val_len"], cfg["horizon_max"], stride=7)
+    assert 0 < len(thinned) < len(origins)
 
 
 def test_every_horizon_scored_on_same_test_days(frame, cfg):

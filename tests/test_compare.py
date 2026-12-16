@@ -10,7 +10,9 @@ import yaml
 
 from foundation_models import compare
 from foundation_models.compare import (
+    ALL_MODELS,
     COVARIATE_SETS,
+    FINETUNED_MODELS,
     MODELS,
     find_completed,
     fm_run_args,
@@ -39,12 +41,14 @@ def _make_run(root, spec, stamp, cfg, complete=True):
 
 
 def test_models_match_registry():
-    assert set(MODELS) == set(MODEL_NAMES)
+    assert set(ALL_MODELS) == set(MODEL_NAMES)
 
 
 def test_full_matrix_is_38_runs_and_naive_is_univariate():
     specs = plan_runs()
     assert len(specs) == 2 * (1 + 6 * len(COVARIATE_SETS)) == 38
+    assert not {s.model for s in specs} & set(FINETUNED_MODELS)  # opt-in only
+    assert {s.model for s in plan_runs(models=FINETUNED_MODELS)} == set(FINETUNED_MODELS)
     assert {s.cov_name for s in specs if s.model == "naive"} == {"none"}
     assert {s.tag for s in plan_runs(stride=7, campaign="x")} == {"x_s7_none", "x_s7_obs", "x_s7_obs_fc"}
     assert all(s.tag.endswith("_tuned") for s in plan_runs(tune=True))

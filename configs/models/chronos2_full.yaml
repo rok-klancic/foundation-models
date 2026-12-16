@@ -1,0 +1,26 @@
+# Foundation model #4: Chronos-2 with full fine-tuning (all weights, one global model over all stations).
+# Same protocol as chronos2_lora.yaml (read it for the details). Covariates as in chronos2:
+#   weather_obs      -> past-only covariates
+#   weather_forecast -> known-future covariates
+# Training: up to `max_steps_cap` steps on the training window. Every `val_check_steps` steps the model forecasts the
+# validation origins (every `val_origin_stride`-th day) and the mean MAE decides the best weights; training stops after
+# `early_stop_patience_steps` checks without improvement. Step 0 = zero-shot, so the result is never worse than zero-shot
+# on validation. The early-stopped model is the final model (no refit on train + validation). No search_space: fixed
+# hyper-parameters, no tuning.
+name: chronos2_full
+family: foundation
+covariates: []
+history_lead: random           # lead of the forecast used as covariate of context days: random (date hash, 1..5) | int 0..5
+params:
+  checkpoint: amazon/chronos-2
+  finetune_mode: full          # lora | full
+  learning_rate: 1.0e-6        # chronos recommends ~1e-6 for full fine-tuning (~1e-5 for LoRA)
+  context_length: all_available  # training and prediction context: the whole history (an int caps it)
+  train_batch_size: 32         # series incl. covariate channels per training batch
+  max_steps_cap: 2000
+  val_check_steps: 100
+  early_stop_patience_steps: 5
+  val_origin_stride: 7         # validation origins used for early stopping (1 = every day)
+  max_steps: 500               # only for fit() without a validation window
+  batch_size: 64               # prediction batch size
+  device: null                 # null = cuda if available else cpu

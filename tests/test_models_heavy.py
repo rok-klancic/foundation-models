@@ -95,6 +95,34 @@ def test_chronos2_smoke(groups, frame, cfg, covariates):
     _check(model.predict(frame, origins), origins)
 
 
+_FT_PARAMS = {"context_length": 64, "train_batch_size": 8, "max_steps_cap": 4, "val_check_steps": 2,
+              "early_stop_patience_steps": 5, "val_origin_stride": 20, "max_steps": 3, "batch_size": 8}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("mode", ["lora", "full"])
+@pytest.mark.parametrize("groups", [[], ["weather_obs", "weather_forecast"]])
+def test_chronos2_finetune_smoke(mode, groups, frame, cfg, covariates):
+    from foundation_models.models.chronos import Chronos2FineTunedForecaster
+
+    p = build_protocol(frame, cfg)
+    model = Chronos2FineTunedForecaster({"name": f"chronos2_{mode}", "params": {**_FT_PARAMS, "finetune_mode": mode}}, 5,
+                                        {g: covariates[g] for g in groups}, 0)
+    model.fit(p.train_val, val_size=cfg["split"]["val_len"])
+    assert model.best_step in (0, 2, 4) and model.best_step <= model.stopped_step <= 4
+    assert np.isfinite(model.best_val_mae) and np.isfinite(model.zero_shot_val_mae)
+    assert model.best_val_mae <= model.zero_shot_val_mae  # step 0 is a candidate
+    assert [s for s, _ in model.val_curve] == [0, 2, 4]
+    assert {"best_step", "stopped_step", "best_val_mae", "zero_shot_val_mae", "val_curve"} <= set(model.get_params())
+    origins = _few_origins(p)
+    _check(model.predict(frame, origins), origins)
+
+    plain = Chronos2FineTunedForecaster({"name": f"chronos2_{mode}", "params": {**_FT_PARAMS, "finetune_mode": mode}}, 5,
+                                        {g: covariates[g] for g in groups}, 0).fit(p.train_val)  # max_steps, no validation
+    assert plain.best_step is None and "best_step" not in plain.get_params()
+    _check(plain.predict(frame, origins), origins)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("groups", [[], ["weather_obs", "weather_forecast"]])
 def test_timesfm_smoke(groups, frame, cfg, covariates):

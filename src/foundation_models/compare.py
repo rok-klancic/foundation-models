@@ -45,6 +45,9 @@ from foundation_models.results import update_params
 DATASETS = ["groundwater", "surface_water"]
 #: cheap -> expensive, so problems show up early
 MODELS = ["naive", "ridge", "lightgbm", "nhits", "timesfm", "chronos2", "tft"]
+#: fine-tuned foundation models: very expensive, so not part of the default matrix; run them with ``--models``
+FINETUNED_MODELS = ["chronos2_lora", "chronos2_full"]
+ALL_MODELS = MODELS + FINETUNED_MODELS
 COVARIATE_SETS: dict[str, list[str]] = {
     "none": [],
     "obs": ["weather_obs"],
@@ -54,7 +57,7 @@ COVARIATE_SETS: dict[str, list[str]] = {
 #: the same models as ``engineered_features = True`` in models/tabular.py, listed here to avoid importing them
 ENGINEERED_MODELS = {"ridge", "lightgbm"}
 #: models that train / predict on the GPU; with ``gpu_workers > 0`` they get their own lane
-GPU_MODELS = {"nhits", "tft", "timesfm", "chronos2"}
+GPU_MODELS = {"nhits", "tft", "timesfm", "chronos2", "chronos2_lora", "chronos2_full"}
 #: most threads a GPU run is given automatically (it mostly needs the CPU for data preparation)
 GPU_RUN_THREADS = 4
 

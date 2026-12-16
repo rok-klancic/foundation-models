@@ -1,6 +1,6 @@
 # Foundation models for groundwater and surface-water forecasting
 
-Comparison of three model families on **groundwater** (aquifer water-table altitude) and
+Comparison of four model families on **groundwater** (aquifer water-table altitude) and
 **surface water** (river level) forecasting, 1–5 days ahead, with and without weather covariates:
 
 | Family | Models | Library |
@@ -8,6 +8,7 @@ Comparison of three model families on **groundwater** (aquifer water-table altit
 | Classical ML | Ridge regression, LightGBM | scikit-learn, lightgbm |
 | Deep learning | N-HiTS, TFT | neuralforecast |
 | Time series foundation models (zero-shot) | TimesFM 3.0, Chronos-2 | `timesfm`, `chronos-forecasting` |
+| Fine-tuned foundation model | Chronos-2 with LoRA (`chronos2_lora`) or full fine-tuning (`chronos2_full`) | `chronos-forecasting`, `peft` |
 
 A persistence baseline (`naive`) is included as a reference.
 
@@ -222,10 +223,30 @@ tried exhaustively, once per combination, instead: the foundation models (TimesF
 - The validation window therefore both stops training and selects hyper-parameters, so the validation score is
   slightly optimistic; the test window is never used.
 
+### Fine-tuning Chronos-2 (`chronos2_lora`, `chronos2_full`)
+
+`uv run fm-run --data groundwater --model chronos2_lora --set "model.covariates=[weather_obs,weather_forecast]"`
+
+- **One global model** is fine-tuned on the training window of all stations (`Chronos2Pipeline.fit`: LoRA on the
+  attention projections and output head, or all weights). Covariates are the same as zero-shot: observed weather as
+  past covariates, forecast variables as known-future covariates whose past values use the lagged-lead series
+  (`history_lead`). Training and prediction both use the whole history as context (`context_length: all_available`).
+- **Early stopping on the validation-origin MAE.** The last `val_len` days of every station are not trained on. Every
+  `val_check_steps` (100) steps the model forecasts the validation origins (every `val_origin_stride`-th day, 7) and the
+  mean MAE decides the best weights; training stops after `early_stop_patience_steps` (5) checks without improvement
+  (cap `max_steps_cap`, 2000). Step 0 is the zero-shot model, so a run that never improves keeps the zero-shot weights.
+- **No refit and no tuning.** The early-stopped model (trained on the training window only) is the final model;
+  the validation days still enter through the context window at prediction time. The hyper-parameters are fixed in
+  `configs/models/chronos2_{lora,full}.yaml` (learning rate 1e-5 for LoRA, 1e-6 for full), there is no `search_space`.
+- `params.json` records `best_step`, `stopped_step`, `best_val_mae`, `zero_shot_val_mae` (the validation MAE of
+  step 0, to see whether fine-tuning helped) and the learning curve (`val_curve`, `train_loss`).
+- Needs `peft` (in the `foundation` extra); `chronos-forecasting` falls back to full fine-tuning without it.
+
 ## Full comparison (`fm-compare`)
 
 `fm-compare` runs the whole study as a series of `fm-run` calls: 2 datasets x (naive + 6 models x 3 covariate sets)
-= 38 runs, cheap models first. The covariate sets are `none`, `obs` (`weather_obs`) and `obs_fc` (`weather_obs` +
+= 38 runs, cheap models first. The fine-tuned `chronos2_lora` / `chronos2_full` are not in the default matrix (very
+expensive); add them with `--models chronos2_lora chronos2_full`. The covariate sets are `none`, `obs` (`weather_obs`) and `obs_fc` (`weather_obs` +
 `weather_forecast`); `naive` only runs with `none`.
 
 ```bash
