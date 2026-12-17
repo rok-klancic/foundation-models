@@ -241,6 +241,13 @@ tried exhaustively, once per combination, instead: the foundation models (TimesF
   `configs/models/chronos2_{lora,full}.yaml` (learning rate 1e-5 for LoRA, 1e-6 for full), there is no `search_space`.
 - `params.json` records `best_step`, `stopped_step`, `best_val_mae`, `zero_shot_val_mae` (the validation MAE of
   step 0, to see whether fine-tuning helped) and the learning curve (`val_curve`, `train_loss`).
+- **Is the training healthy?** The run folder is created when the fit starts and two CSVs are appended to as it goes,
+  so they survive a crash or Ctrl-C (a folder without `summary.csv` / `metrics.csv` counts as unfinished):
+  `train_loss.csv` (`step, loss, grad_norm, learning_rate`, every `log_steps` = 1 step) and `val_curve.csv`
+  (`step, val_mae, best_val_mae, best_step`, every check, step 0 = zero-shot). The log also gets a line every
+  `print_loss_steps` (10) steps with the mean train loss and the last gradient norm, and one per validation check.
+  The train loss (quantile loss on scaled values) and the validation MAE (original units) are on different scales:
+  compare each curve with itself, not with the other. `params.json` keeps both curves at the end.
 - Needs `peft` (in the `foundation` extra); `chronos-forecasting` falls back to full fine-tuning without it.
 
 ## Full comparison (`fm-compare`)

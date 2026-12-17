@@ -102,13 +102,19 @@ _FT_PARAMS = {"context_length": 64, "train_batch_size": 8, "max_steps_cap": 4, "
 @pytest.mark.slow
 @pytest.mark.parametrize("mode", ["lora", "full"])
 @pytest.mark.parametrize("groups", [[], ["weather_obs", "weather_forecast"]])
-def test_chronos2_finetune_smoke(mode, groups, frame, cfg, covariates):
+def test_chronos2_finetune_smoke(mode, groups, frame, cfg, covariates, tmp_path):
+    import pandas as pd
+
     from foundation_models.models.chronos import Chronos2FineTunedForecaster
 
     p = build_protocol(frame, cfg)
     model = Chronos2FineTunedForecaster({"name": f"chronos2_{mode}", "params": {**_FT_PARAMS, "finetune_mode": mode}}, 5,
                                         {g: covariates[g] for g in groups}, 0)
+    model.log_dir = tmp_path
     model.fit(p.train_val, val_size=cfg["split"]["val_len"])
+    assert pd.read_csv(tmp_path / "train_loss.csv")["step"].tolist() == [1, 2, 3, 4]  # the loss of every step, live
+    assert pd.read_csv(tmp_path / "val_curve.csv")["step"].tolist() == [0, 2, 4]
+    assert [s for s, _ in model.train_loss] == [1, 2, 3, 4]
     assert model.best_step in (0, 2, 4) and model.best_step <= model.stopped_step <= 4
     assert np.isfinite(model.best_val_mae) and np.isfinite(model.zero_shot_val_mae)
     assert model.best_val_mae <= model.zero_shot_val_mae  # step 0 is a candidate

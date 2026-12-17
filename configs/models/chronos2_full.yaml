@@ -21,6 +21,8 @@ params:
   val_check_steps: 100
   early_stop_patience_steps: 5
   val_origin_stride: 7         # validation origins used for early stopping (1 = every day)
+  log_steps: 1                 # train loss is recorded every this many steps (train_loss.csv in the run folder)
+  print_loss_steps: 10         # print the mean train loss every this many logged steps (0 = never)
   max_steps: 500               # only for fit() without a validation window
   batch_size: 64               # prediction batch size
   device: null                 # null = cuda if available else cpu

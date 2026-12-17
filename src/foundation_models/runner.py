@@ -81,10 +81,17 @@ def run_experiment(
     # Fine-tuned foundation models (``refit_after_early_stop = False``) skip the refit: see below.
     model_cfg = with_selection(cfg["model"])
     use_early_stopped = getattr(model_cls, "early_stopping", False) and not getattr(model_cls, "refit_after_early_stop", True)
+    run_dir = None
     if use_early_stopped:
         # Fine-tuned foundation models: one fit on the training window that early-stops on the validation window;
         # the early-stopped model is the final model (no refit on train + validation).
         forecaster = model_cls(model_cfg, cfg["horizon_max"], covariates, cfg["seed"])
+        if save:
+            # The run folder exists from the start so the model can append its training curves to it as it goes
+            # (they survive a crash; without summary.csv / metrics.csv the folder counts as unfinished).
+            run_dir = new_run_dir(dataset, model, cfg.get("tag", ""), results_root)
+            forecaster.log_dir = run_dir
+            print(f"[{dataset}/{model}] training curves are written to {run_dir}")
         forecaster.fit(protocol.train_val, val_size=cfg["split"]["val_len"])
         steps_info = {"final_steps": int(forecaster.best_step or 0), "source": "early_stop_no_refit"}
         print(f"[{dataset}/{model}] early-stopped model kept (best step {steps_info['final_steps']}, no refit)")
@@ -117,9 +124,9 @@ def run_experiment(
     summary = summarize(per_station, metrics)
     print(summary.to_string(index=False, float_format=lambda v: f"{v:.4f}"))
 
-    run_dir = None
     if save:
-        run_dir = new_run_dir(dataset, model, cfg.get("tag", ""), results_root)
+        if run_dir is None:
+            run_dir = new_run_dir(dataset, model, cfg.get("tag", ""), results_root)
         params = {
             "model_params": forecaster.get_params(),
             **({"final_steps": steps_info["final_steps"], "final_steps_source": steps_info["source"]} if steps_info else {}),

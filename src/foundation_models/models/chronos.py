@@ -121,6 +121,7 @@ class Chronos2FineTunedForecaster(Chronos2Forecaster):
         self.zero_shot_val_mae: float | None = None
         self.val_curve: list[tuple[int, float]] = []
         self.train_loss: list[tuple[int, float]] = []
+        self.log_dir = None  # set by the runner: train_loss.csv / val_curve.csv are appended to there during fit
 
     # ------------------------------------------------------------------ training data
     def _training_inputs(self, train: pd.DataFrame) -> list[dict]:
@@ -190,6 +191,8 @@ class Chronos2FineTunedForecaster(Chronos2Forecaster):
                 every=int(p.get("val_check_steps", 100)),
                 patience=int(p.get("early_stop_patience_steps", 5)),
                 name=self.cfg.get("name", self.name),
+                log_dir=self.log_dir,
+                print_every=int(p.get("print_loss_steps", 10)),
             )
             callbacks.append(early)
             num_steps = int(p.get("max_steps_cap", 2000))
@@ -211,6 +214,7 @@ class Chronos2FineTunedForecaster(Chronos2Forecaster):
                 callbacks=callbacks,
                 remove_printer_callback=True,
                 disable_tqdm=True,
+                logging_steps=int(p.get("log_steps", 1)),  # Chronos' default is 100; goes to TrainingArguments
                 seed=self.seed,
             )
         if mode == "lora" and hasattr(tuned.model, "merge_and_unload"):
