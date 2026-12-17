@@ -39,7 +39,7 @@ tuning:
 # `method: fastener` (`--fs-method fastener`) selects with FASTENER instead (vendored in third_party/fastener): a
 # genetic wrapper search that fits the model itself, so it applies to ridge / lightgbm only and runs once per model.
 # Per horizon it searches the best subset of every size on a chronological tail of the training window and keeps the
-# smallest subset whose validation RMSE is within `fastener.pareto_tolerance` of the best; the horizons are unioned.
+# smallest subset whose validation error (`fastener.metric`) is within `fastener.pareto_tolerance` of the best; the horizons are unioned.
 feature_selection:
   enabled: false
   method: boruta_shap          # boruta_shap | fastener
@@ -55,12 +55,13 @@ feature_selection:
   estimator: {n_estimators: 200, num_leaves: 31}
   cache: true
   fastener:                    # only used with method: fastener (max_rows, horizons, target_transform are shared)
-    number_of_rounds: 100      # generations of the genetic search, per horizon
-    max_model_fits: 3000       # cap on distinct subsets fitted, per horizon (the main cost control); null = none
+    number_of_rounds: 1000      # generations of the genetic search, per horizon
+    max_model_fits: 15000       # cap on distinct subsets fitted, per horizon (the main cost control); null = none
     pool_size: 3               # mating pool size (the published setting)
     mutation_prob: null        # per-gene flip probability; null = 1 / n_features
     val_tail_days: 365         # last days of each station's training window held out to score subsets
-    pareto_tolerance: 0.0      # keep the smallest subset with RMSE <= best * (1 + tolerance); 0 = the best subset
+    metric: mae                # error scoring a subset on that tail: mae (as tuning does) | rmse
+    pareto_tolerance: 0.005      # keep the smallest subset with error <= best * (1 + tolerance); 0 = the best subset
     search_params:             # model params used during the search only (cheaper than the final fit), per model
       lightgbm: {n_estimators: 100}
     keep_logs: false           # keep FASTENER's per-search log folder (tmp dir) instead of deleting it

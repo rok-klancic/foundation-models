@@ -343,7 +343,7 @@ def _proto(model_cls, scov, fs, cfg=None):
 
 
 def test_pareto_choice_takes_the_smallest_subset_within_the_tolerance():
-    front = {1: -3.6, 2: -3.17, 3: -2.9, 4: -2.534, 5: -2.529, 6: -2.529}  # scores are -RMSE: higher is better
+    front = {1: -3.6, 2: -3.17, 3: -2.9, 4: -2.534, 5: -2.529, 6: -2.529}  # scores are -error: higher is better
     assert pareto_choice(front, 0.0) == 5  # the best score, the smallest of the tied sizes
     assert pareto_choice(front, 0.01) == 4  # 2.534 <= 2.529 * 1.01
     assert pareto_choice(front, 0.5) == 1  # everything is within 50 %
@@ -359,6 +359,10 @@ def test_feature_selection_config_validates_the_method_and_fills_the_fastener_de
     fs = feature_selection_config({"feature_selection": {"fastener": {"number_of_rounds": 7}}})
     assert fs["fastener"]["number_of_rounds"] == 7 and fs["fastener"]["pool_size"] == 3
     assert fs["method"] == "boruta_shap"
+    assert fs["fastener"]["metric"] == "mae"
+    assert feature_selection_config({"feature_selection": {"fastener": {"metric": "rmse"}}})["fastener"]["metric"] == "rmse"
+    with pytest.raises(ValueError, match="metric"):
+        feature_selection_config({"feature_selection": {"fastener": {"metric": "r2"}}})
 
 
 def test_cli_method_choices_match_the_module():
@@ -383,7 +387,8 @@ def test_fastener_keeps_the_signal_and_drops_most_of_the_noise(sframe, scov):
     assert "precipitation" in sel.features
     assert len(sel.features) <= 5  # about 50 candidates, one of them the signal
     info = sel.details["1"]
-    assert info["size"] == len(sel.per_horizon[1]) and info["rmse"] <= info["best_rmse"] * 1.01 + 1e-12
+    assert info["size"] == len(sel.per_horizon[1]) and info["error"] <= info["best_error"] * 1.01 + 1e-12
+    assert info["metric"] == "mae"
     assert info["model_fits"] <= 250 and set(info["front"]) >= {str(info["size"])}
     json.dumps(sel.to_dict())  # what the cache and feature_selection.json hold
 
@@ -451,6 +456,7 @@ def test_cache_keys_keep_each_method_independent_of_the_other_methods_settings(s
     # ... its own do
     assert key("fastener", fastener={**FAST_FASTENER["fastener"], "pareto_tolerance": 0.05}) != fastener
     assert key("fastener", fastener={**FAST_FASTENER["fastener"], "val_tail_days": 150}) != fastener
+    assert key("fastener", fastener={**FAST_FASTENER["fastener"], "metric": "rmse"}) != fastener
 
 
 def test_boruta_cache_key_ignores_the_fastener_section(sframe, scov, cfg, tmp_path):

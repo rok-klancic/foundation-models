@@ -183,16 +183,17 @@ ridge and lightgbm. For each horizon:
    score the subsets, the rows before them (minus the last `h` days, whose target falls in the tail) train them, so
    the validation and test windows are still never seen;
 2. FASTENER searches the best subset of every size, fitting the model's own pipeline (scaler + ridge, or lightgbm
-   with the cheaper `fastener.search_params`) and scoring by RMSE on the tail, within `fastener.max_model_fits`
-   (3000) distinct subsets and `number_of_rounds` generations;
-3. from its Pareto front (best subset per size) the **smallest subset whose RMSE is within `pareto_tolerance`
+   with the cheaper `fastener.search_params`) and scoring by `fastener.metric` on the tail (`mae`, as in tuning, or
+   `rmse`), within `fastener.max_model_fits`
+   (15000) distinct subsets and `number_of_rounds` generations;
+3. from its Pareto front (best subset per size) the **smallest subset whose error is within `pareto_tolerance`
    of the best** is kept (default `0`: the best-scoring subset, the smallest of any tied; `0.01` accepts 1 % worse
    for a smaller set); the horizons are unioned, as with Boruta.
 
 Because the score comes from the model, the selection is **per model** (one search for ridge, one for lightgbm,
 cached in `results/_cache/feature_selection/` by model and parameters), not shared like Boruta's. It runs before
 tuning, so it uses the configured (untuned) parameters; the search is pooled over stations, as Boruta's is. The
-run records `method` and, per horizon, the whole front (`{subset size: RMSE}`), the chosen size and the number of
+run records `method` and, per horizon, the whole front (`{subset size: error}`), the chosen size and the number of
 fits in `feature_selection.json`. `fm-compare --fs-method fastener` runs only ridge and lightgbm (tag suffix `_fsf`),
 and `fm-report` lists Boruta, FASTENER and no-selection runs as separate rows (column `fs_method`).
 

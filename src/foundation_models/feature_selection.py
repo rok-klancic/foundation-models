@@ -70,12 +70,14 @@ DEFAULTS: dict[str, Any] = {
         "pool_size": 3,
         "mutation_prob": None,  # None = 1 / n_features
         "val_tail_days": 365,
+        "metric": "mae",  # score of a subset on the held-out tail: mae | rmse
         "pareto_tolerance": 0.0,
         "search_params": {"lightgbm": {"n_estimators": 100}},
         "keep_logs": False,
     },
 }
 METHODS = ("boruta_shap", "fastener")
+FASTENER_METRICS = ("mae", "rmse")  # error metrics of FASTENER's Evaluator (it negates them, higher score = better)
 #: settings that only one method reads; left out of the other method's cache key so they cannot invalidate it
 _BORUTA_ONLY = ("importance_measure", "n_trials", "percentile", "pvalue", "tentative_fix", "keep_tentative", "estimator")
 _FASTENER_ONLY = ("fastener",)
@@ -129,6 +131,10 @@ def feature_selection_config(cfg: dict[str, Any]) -> dict[str, Any]:
     }
     if fs["method"] not in METHODS:
         raise ValueError(f"feature_selection.method must be one of {METHODS}, not {fs['method']!r}")
+    if fs["fastener"]["metric"] not in FASTENER_METRICS:
+        raise ValueError(
+            f"feature_selection.fastener.metric must be one of {FASTENER_METRICS}, not {fs['fastener']['metric']!r}"
+        )
     return fs
 
 
@@ -240,7 +246,7 @@ def pareto_choice(scores: dict[int, float], tolerance: float) -> int:
     """Size of the smallest subset whose score is within ``tolerance`` (relative) of the best one.
 
     ``scores`` maps subset size -> score of the best subset of that size on FASTENER's Pareto front, higher is
-    better (FASTENER negates errors, so a score is ``-RMSE``): a size qualifies if
+    better (FASTENER negates errors, so a score is ``-error``, MAE or RMSE): a size qualifies if
     ``score >= best - tolerance * |best|``. ``tolerance=0`` gives the size of the best subset (the smallest, on ties).
     """
     if not scores:
@@ -276,7 +282,7 @@ def _fastener_one(
             dump_generation_logs=False,
         )
         optimizer = fsup.EntropyOptimizer(
-            fsup.CloneFactory(proto), X_fit, y_fit, fsup.Evaluator(X_eval, y_eval, "rmse"), n,
+            fsup.CloneFactory(proto), X_fit, y_fit, fsup.Evaluator(X_eval, y_eval, opts["metric"]), n,
             fsup.RandomEveryoneWithEveryone(
                 pool_size=int(opts["pool_size"]), mating_strategy=fsup.RegressionMating(seed=seed)
             ),
@@ -299,9 +305,10 @@ def _fastener_one(
     chosen = [int(i) for i in np.flatnonzero(front[size].genes)]
     return chosen, {
         "size": size,
-        "rmse": -scores[size],
-        "best_rmse": -max(scores.values()),
-        "front": {str(s): -v for s, v in sorted(scores.items())},  # subset size -> validation RMSE
+        "metric": opts["metric"],
+        "error": -scores[size],
+        "best_error": -max(scores.values()),
+        "front": {str(s): -v for s, v in sorted(scores.items())},  # subset size -> validation error (the metric)
         "model_fits": int(optimizer.model_fits),
         "stop_reason": optimizer.stop_reason,
         "n_fit_rows": int(len(y_fit)),
@@ -370,7 +377,7 @@ def run_fastener(
         accepted_by_h[h] = [columns[i] for i in chosen]
         details[str(h)] = info
         print(f"[feature selection] h={h}: {len(chosen)}/{len(columns)} features chosen by FASTENER "
-              f"(RMSE {info['rmse']:.4f}, best {info['best_rmse']:.4f}; {info['model_fits']} fits, "
+              f"({info['metric'].upper()} {info['error']:.4f}, best {info['best_error']:.4f}; {info['model_fits']} fits, "
               f"{info['stop_reason']})")
 
     kept = set().union(*accepted_by_h.values())
