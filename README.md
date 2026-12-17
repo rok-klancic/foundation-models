@@ -292,6 +292,36 @@ uv run fm-report                                             # tables + figures 
   forecast origin (so a run at stride 1 takes hours), with `none` 0.06 / 0.01 s; raising their batch size does not
   help. `--tune` multiplies the cost of every run by about the number of trials (15); for TimesFM / Chronos-2 every
   `context_length` trial predicts all validation origins, so `--val-stride 7` cuts most of their tuning cost at stride 1.
+- **Where `predict` spends its time** (a one-off measurement with a timed replay of each model's `predict` loop, checked
+  against the real `predict()` output; the script is not kept in the repo. RTX 3070 laptop, nothing else on the GPU,
+  groundwater, `split.test_len=60`, stride 1, second pass of two). *prep* = window building (`WindowBuilder` +
+  `iter_batches` + `_to_input`), *model* = the model call (CUDA-synchronised). For N-HiTS / TFT, *slicing* = our
+  pandas slicing and `futr_df` building, *nf.predict* = everything inside neuralforecast, *forward* = the net's
+  forward pass only (forward hook, a part of *nf.predict*).
+
+  | model | cov | stations / origins | s per origin | prep % | model % | GPU util (predict) |
+  |---|---|---|---|---|---|---|
+  | Chronos-2 | obs_fc | 4 / 256 | 0.369 | 0.3 | 99.7 | 99 % |
+  | Chronos-2 | none | 4 / 256 | 0.0084 | 1.6 | 98.2 | 73 % (2 s run) |
+  | TimesFM | obs_fc | 4 / 256 | 0.553 | 0.2 | 99.8 | 98 % |
+  | TimesFM | none | 4 / 256 | 0.0625 | 0.2 | 99.8 | 32 % |
+
+  | model | cov | stations / origins | s per origin | slicing % | nf.predict % | forward % of total | GPU util (predict / fit) |
+  |---|---|---|---|---|---|---|---|
+  | N-HiTS | none | 4 / 256 | 0.0276 | 1.3 | 89.4 | 4.1 | 18 % / 12 % |
+  | N-HiTS | obs_fc | 4 / 256 | 0.0542 | 5.7 | 90.7 | 2.6 | 26 % / 28 % |
+  | N-HiTS | obs_fc | 48 / 3072 | 0.0076 | 39.7 | 47.0 | 3.3 | 27 % / 35 % |
+  | TFT | none | 4 / 256 | 0.0288 | 1.3 | 92.7 | 11.7 | 13 % / 52 % |
+  | TFT | obs_fc | 4 / 256 | 0.1068 | 2.8 | 95.4 | 16.0 | 18 % / 92 % |
+  | TFT | obs_fc | 48 / 3072 | 0.0120 | 24.8 | 66.9 | 23.8 | 20 % / 94 % |
+
+  Reading: Chronos-2 / TimesFM are GPU-bound (prep < 2 %), so prefetching or sharding the window building is pointless;
+  the cost is the covariate attention (Chronos-2 `obs_fc` is 44x slower than `none`). N-HiTS / TFT predict is
+  overhead-bound: the forward pass is 3-4 % (N-HiTS) and 12-24 % (TFT) of the time. A `nf.predict` call costs a fixed
+  ~0.1 s (model `.to(device)` ~45 ms, dataset building, `.cpu()` copies), independent of the number of stations, and the
+  pipeline makes one call per origin date (64 here). At 48 stations our own pandas slicing is another 25-40 %.
+  TFT training keeps the GPU at ~92 % so concurrent TFT runs will not overlap well; N-HiTS fit and all neural predicts
+  leave it below ~35 %.
 - **Timings under concurrency.** Runs that share the GPU or the CPU are slower per run. `params.json` records `n_jobs`
   and, for runs started by `fm-compare`, a `concurrency` block (`peak_runs`, `peak_gpu_runs`, `threads`: the most runs /
   GPU runs active while it ran). Compare `fit_seconds` / `predict_seconds` only between runs with the same block
